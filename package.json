@@ -1,0 +1,41 @@
+{
+  "name": "@oskerine/mcp-doctor",
+  "version": "0.1.0",
+  "description": "Audit local MCP servers for context-token cost, suspicious tool descriptions and latency.",
+  "license": "MIT",
+  "type": "module",
+  "bin": {
+    "mcp-doctor": "bin/mcp-doctor.mjs"
+  },
+  "files": [
+    "bin",
+    "src",
+    "README.md",
+    "CHANGELOG.md",
+    "LICENSE"
+  ],
+  "engines": {
+    "node": ">=18"
+  },
+  "keywords": [
+    "mcp",
+    "model-context-protocol",
+    "security",
+    "audit",
+    "ai",
+    "claude-code",
+    "codex",
+    "cursor"
+  ],
+  "scripts": {
+    "test": "node --test test/*.test.mjs"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/oskerine/mcp-doctor.git"
+  },
+  "bugs": {
+    "url": "https://github.com/oskerine/mcp-doctor/issues"
+  },
+  "homepage": "https://github.com/oskerine/mcp-doctor#readme"
+}
