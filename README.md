@@ -1,0 +1,118 @@
+# mcp-doctor
+
+[![CI](https://github.com/oskerine/mcp-doctor/actions/workflows/ci.yml/badge.svg)](https://github.com/oskerine/mcp-doctor/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+
+**Audit local MCP servers in one command:** see how many context tokens every tool schema costs before your first prompt, which tool descriptions look like prompt injection or tool shadowing, which servers are slow or broken, and get an A–F score.
+
+Node (`npx`) and Python (`uvx`) implementations ship the same checks and JSON schema. No API keys, accounts or telemetry.
+
+## Quick start
+
+Requires Node.js 18+ for the npm package, or Python 3.11+ for the PyPI package.
+
+~~~bash
+# Node (from this GitHub repository)
+npx --yes github:oskerine/mcp-doctor
+
+# Python (from this GitHub repository)
+uvx --from git+https://github.com/oskerine/mcp-doctor mcp-doctor
+
+# after a package release
+npx --yes @oskerine/mcp-doctor
+uvx --from oskerine-mcp-doctor mcp-doctor
+~~~
+
+It auto-discovers project configs in the current directory and user configs in your home directory. Pass `--config PATH` (repeatable) to audit one file or directory only.
+
+~~~bash
+mcp-doctor --json
+mcp-doctor --config .mcp.json --min-grade B
+mcp-doctor --no-probe            # only list configured servers; do not launch/call them
+~~~
+
+The check is local: local configs are read and configured MCP servers are probed. No data is sent anywhere else.
+
+## What it reads
+
+| Client | Auto-discovered files |
+| --- | --- |
+| Claude Code | project `.mcp.json`, user `~/.claude.json` (including per-project `mcpServers`), `~/.claude/settings.json` |
+| Cursor | project `.cursor/mcp.json`, user `~/.cursor/mcp.json` |
+| Codex | project `.codex/config.toml`, user `~/.codex/config.toml` (`[mcp_servers.<name>]`) |
+| VS Code MCP | project `.vscode/mcp.json` (`servers` or `mcpServers`) |
+
+`--config` accepts a JSON (or TOML) file, or a directory containing one of these config files. Duplicate server definitions across sources are counted once and their sources are merged. Credentials in `env`, `headers` and URL query strings are never printed in the report.
+
+## What you get
+
+~~~text
+mcp-doctor · 4 server(s) · 47 tool(s) · ~14,320 tokens before your first prompt
+Grade: C (72/100)
+
+SERVER       TRANSPORT  TOOLS  ~TOKENS  LATENCY  STATUS
+github       stdio          25    9,120   480 ms  ok
+playwright   stdio          12    3,210   850 ms  ok
+docs         http            5    1,990   110 ms  ok
+legacy-notes stdio           5        -  3100 ms  error
+
+Findings (2):
+  [HIGH] MCP-SEC-001 docs / search: Instruction override phrase in tool text
+      evidence: ignore previous instructions
+  [HIGH] MCP-SEC-005 github, docs: Tool name collision across servers (search)
+~~~
+
+The tool checks:
+
+- **Context tokens**: estimates the serialized `tools/list` definitions returned by each server (~4 characters per token). The estimate is intentionally approximate and deterministic; it excludes the rest of the provider prompt. `--json` exposes per-server and per-tool totals.
+- **Security heuristics** on tool names, descriptions and nested `inputSchema` descriptions:
+
+  | Rule | Severity | What it flags |
+  | --- | --- | --- |
+  | `MCP-SEC-001` | high | Instruction override phrases such as “ignore previous instructions” |
+  | `MCP-SEC-002` | high | Reveal/hide-instruction phrases: system prompt, jailbreak, “do not tell the user” |
+  | `MCP-SEC-003` | high | Reading or sending secrets/credentials such as `.ssh`, `id_rsa`, `.env`, passwords |
+  | `MCP-SEC-004` | medium | Destructive or pipe-to-shell commands in tool text |
+  | `MCP-SEC-005` | high | Same tool name (case/punctuation-insensitive) exposed by multiple servers — tool shadowing |
+  | `MCP-SEC-006` | medium | Hidden Unicode characters in tool metadata |
+
+  These are heuristics, not a guarantee: review any finding before trusting a server.
+- **Latency and reachability**: measures the full `initialize` → `tools/list` round trip per server. The default total timeout is 3 s per server (`--timeout-ms`). Pagination (`nextCursor`) and `Mcp-Session-Id` are followed; stdio and Streamable HTTP are supported.
+
+### Grade
+
+Score starts at 100 and subtracts:
+
+- context cost: −3 at ≥5k tokens, −8 at ≥10k, −15 at ≥20k, −25 at ≥40k;
+- security: −15 per high finding, −5 per medium, −2 per low (capped at −50);
+- latency: −8 per server ≥2 s, −4 per server 1–2 s (capped at −20);
+- unreachable servers: −10 each (capped at −30).
+
+A: 90+, B: 80+, C: 70+, D: 60+, otherwise F. Use `--min-grade B` as a CI gate.
+
+## JSON output
+
+`--json` prints a stable report with `schemaVersion`, `warnings`, `configs`, `servers` (public config, status, error, `latencyMs`, `initializeMs`, `toolsMs`, `toolCount`, `tokens`, per-tool summaries and findings), top-level `findings`, `summary` and `gradeReasons`.
+
+## Development
+
+~~~bash
+npm test                          # Node built-in test runner, no dependencies
+python -m pytest -q               # Python tests (pip install pytest ruff mypy)
+python -m pip install -e ".[dev]" # optional editable install
+npx mcp-doctor --config examples/sample-config.json
+~~~
+
+The Python package is `src/mcp_doctor`; the Node implementation is `src/node` with `bin/mcp-doctor.mjs`. Both share the same rules, thresholds and report fields.
+
+## Known limitations
+
+- Token counts are approximate (characters / 4), not a provider tokenizer, and do not include system prompts or tool-result payloads.
+- Only tools are inspected; MCP resources and prompts are not part of the context estimate in v1.
+- HTTP transport supports JSON and Streamable HTTP/SSE response bodies with a session header; legacy SSE-only servers that stream a separate endpoint are not probed yet.
+- Security checks are keyword/regex heuristics and can produce false positives or miss paraphrased attacks.
+- Probing executes the commands configured by your MCP clients. Use `--no-probe` when you do not want to launch them.
+
+## License
+
+MIT © 2026 Al Tikhonou. See [LICENSE](LICENSE).
