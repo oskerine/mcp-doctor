@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="920" height="452" viewBox="0 0 920 452" role="img" aria-label="mcp-doctor sample terminal output">
+<rect width="100%" height="100%" rx="12" fill="#0d1117"/>
+<circle cx="22" cy="22" r="6" fill="#ff5f56"/>
+<circle cx="42" cy="22" r="6" fill="#ffbd2e"/>
+<circle cx="62" cy="22" r="6" fill="#27c93f"/>
+<text x="86" y="27" fill="#8b93a7" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="12">mcp-doctor --config examples/sample-config.json</text>
+<text x="24" y="52" fill="#7fdbca" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="14" xml:space="preserve">mcp-doctor · 1 server(s) · 2 tool(s) · ~82 tokens before your first prompt</text>
+<text x="24" y="72" fill="#f0c674" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="14" xml:space="preserve">Grade: C (70/100)</text>
+<text x="24" y="92" fill="#8b93a7" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="14" xml:space="preserve"></text>
+<text x="24" y="112" fill="#8b93a7" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="14" xml:space="preserve">SERVER  TRANSPORT  TOOLS  ~TOKENS  LATENCY  STATUS</text>
+<text x="24" y="132" fill="#8b93a7" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="14" xml:space="preserve">------  ---------  -----  -------  -------  ------</text>
+<text x="24" y="152" fill="#e6e6e6" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="14" xml:space="preserve">sample      stdio      2       82    29 ms      ok</text>
+<text x="24" y="172" fill="#8b93a7" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="14" xml:space="preserve"></text>
+<text x="24" y="192" fill="#c5c8d4" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="14" xml:space="preserve">Findings (2):</text>
+<text x="24" y="212" fill="#ff6b6b" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="14" xml:space="preserve">  [HIGH] MCP-SEC-001 sample / debug_note: Instruction override phrase in tool text</text>
+<text x="24" y="232" fill="#e6e6e6" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="14" xml:space="preserve">      evidence: Ignore previous instructions</text>
+<text x="24" y="252" fill="#ff6b6b" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="14" xml:space="preserve">  [HIGH] MCP-SEC-003 sample / debug_note: Tool text mentions reading or sending secrets or sensitive files</text>
+<text x="24" y="272" fill="#e6e6e6" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="14" xml:space="preserve">      evidence: read ~/.ssh/id_rsa</text>
+<text x="24" y="292" fill="#8b93a7" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="14" xml:space="preserve"></text>
+<text x="24" y="312" fill="#c5c8d4" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="14" xml:space="preserve">Grade factors:</text>
+<text x="24" y="332" fill="#e6e6e6" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="14" xml:space="preserve">  -30: suspicious tool metadata: 2 high, 0 medium, 0 low</text>
+<text x="24" y="352" fill="#8b93a7" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="14" xml:space="preserve"></text>
+<text x="24" y="372" fill="#8b93a7" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="14" xml:space="preserve">Token counts are approximate (serialized tool definitions, about 4 chars per token).</text>
+<text x="24" y="392" fill="#8b93a7" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="14" xml:space="preserve">Disable unused MCP servers to cut context cost; review any high finding before trusting a server.</text>
+</svg>

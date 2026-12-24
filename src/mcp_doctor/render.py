@@ -20,7 +20,10 @@ def render_text(report: dict[str, Any]) -> str:
             "Looked at project configs (.mcp.json, .cursor/mcp.json, .vscode/mcp.json, "
             ".codex/config.toml)"
         )
-        lines.append("and user configs (~/.claude.json, ~/.cursor/mcp.json, ~/.codex/config.toml).")
+        lines.append(
+            "and user configs (~/.claude.json, ~/.cursor/mcp.json, ~/.codex/config.toml, "
+            "Claude Desktop)."
+        )
         return "\n".join(lines)
 
     lines.append(

@@ -109,7 +109,7 @@ export function scanToolShadowing(serverTools) {
 		const display = servers.map((server) => `${server}:${byServer.get(server)[1]}`).join('; ');
 		findings.push({
 			rule_id: 'MCP-SEC-005',
-			severity: 'high',
+			severity: 'low',
 			server: servers.join(', '),
 			tool: byServer.get(servers[0])[1],
 			message: `Tool name collision across servers (${normalized})`,

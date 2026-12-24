@@ -1,13 +1,18 @@
-"""Discover and normalize MCP server configurations for Claude Code, Codex and Cursor."""
+"""Discover and normalize MCP configs for Claude Code, Claude Desktop, Codex, Cursor and VS Code."""
 
 from __future__ import annotations
 
 import json
+import os
+import re
+import sys
 import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit, urlunsplit
+
+_VAR_RE = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)\}")
 
 
 @dataclass
@@ -54,10 +59,142 @@ def _public_url(url: str) -> str:
         return "<invalid url>"
 
 
+def strip_jsonc(text: str) -> str:
+    """Remove JSONC comments and trailing commas without touching string contents."""
+    without_comments = _strip_jsonc_comments(text)
+    return _strip_trailing_commas(without_comments)
+
+
+def _strip_jsonc_comments(text: str) -> str:
+    out: list[str] = []
+    i = 0
+    n = len(text)
+    in_string = False
+    escape = False
+    while i < n:
+        ch = text[i]
+        if in_string:
+            out.append(ch)
+            if escape:
+                escape = False
+            elif ch == "\\":
+                escape = True
+            elif ch == '"':
+                in_string = False
+            i += 1
+            continue
+        if ch == '"':
+            in_string = True
+            out.append(ch)
+            i += 1
+            continue
+        if ch == "/" and i + 1 < n:
+            nxt = text[i + 1]
+            if nxt == "/":
+                i += 2
+                while i < n and text[i] not in "\r\n":
+                    i += 1
+                continue
+            if nxt == "*":
+                i += 2
+                while i + 1 < n and not (text[i] == "*" and text[i + 1] == "/"):
+                    i += 1
+                i = min(n, i + 2)
+                out.append(" ")
+                continue
+        out.append(ch)
+        i += 1
+    return "".join(out)
+
+
+def _strip_trailing_commas(text: str) -> str:
+    out: list[str] = []
+    i = 0
+    n = len(text)
+    in_string = False
+    escape = False
+    while i < n:
+        ch = text[i]
+        if in_string:
+            out.append(ch)
+            if escape:
+                escape = False
+            elif ch == "\\":
+                escape = True
+            elif ch == '"':
+                in_string = False
+            i += 1
+            continue
+        if ch == '"':
+            in_string = True
+            out.append(ch)
+            i += 1
+            continue
+        if ch == ",":
+            j = i + 1
+            while j < n and text[j] in " \t\r\n":
+                j += 1
+            if j < n and text[j] in "}]":
+                i += 1
+                continue
+        out.append(ch)
+        i += 1
+    return "".join(out)
+
+
+def parse_jsonc(text: str) -> Any:
+    """Parse JSON with optional comments and trailing commas."""
+    return json.loads(strip_jsonc(text))
+
+
+def expand_config_value(
+    value: str,
+    *,
+    cwd: Path,
+    home: Path,
+    env: dict[str, str] | None = None,
+) -> str:
+    """Expand ``${VAR}`` placeholders and a leading ``~`` in a config string."""
+    mapping = env if env is not None else dict(os.environ)
+
+    def replace(match: re.Match[str]) -> str:
+        name = match.group(1)
+        if name in mapping:
+            return mapping[name]
+        if name == "CLAUDE_PROJECT_DIR":
+            return str(cwd)
+        return match.group(0)
+
+    expanded = _VAR_RE.sub(replace, value)
+    if expanded == "~":
+        return str(home)
+    if expanded.startswith("~/") or expanded.startswith("~\\"):
+        return str(home / expanded[2:])
+    return expanded
+
+
+def _expand_server(server: ServerConfig, *, cwd: Path, home: Path) -> ServerConfig:
+    env = dict(os.environ)
+    if server.command:
+        server.command = expand_config_value(server.command, cwd=cwd, home=home, env=env)
+    server.args = tuple(
+        expand_config_value(arg, cwd=cwd, home=home, env=env) for arg in server.args
+    )
+    server.env = {
+        key: expand_config_value(value, cwd=cwd, home=home, env=env)
+        for key, value in server.env.items()
+    }
+    if server.cwd:
+        server.cwd = expand_config_value(server.cwd, cwd=cwd, home=home, env=env)
+    return server
+
+
+def _is_disabled(raw: Any) -> bool:
+    return isinstance(raw, dict) and (raw.get("disabled") is True or raw.get("enabled") is False)
+
+
 def _server_from_entry(name: str, raw: Any, source: str, scope: str) -> ServerConfig | None:
     if not isinstance(raw, dict):
-        return None
-    if raw.get("disabled") is True or raw.get("enabled") is False:
         return None
     command = raw.get("command")
     url = raw.get("url") or raw.get("serverUrl")
@@ -102,42 +239,124 @@ def _server_from_entry(name: str, raw: Any, source: str, scope: str) -> ServerCo
     return None
 
 
-def _read_json(path: Path, scope: str) -> tuple[list[ServerConfig], list[str]]:
+def _normalize_project_path(raw: str, cwd: Path) -> Path:
+    path = Path(raw).expanduser()
+    if not path.is_absolute():
+        path = cwd / path
+    try:
+        return path.resolve()
+    except OSError:
+        return path
+
+
+def _project_matches_cwd(project_key: str, cwd: Path) -> bool:
+    project = _normalize_project_path(project_key, cwd)
+    try:
+        cwd_resolved = cwd.resolve()
+    except OSError:
+        cwd_resolved = cwd
+    if project == cwd_resolved:
+        return True
+    try:
+        cwd_resolved.relative_to(project)
+    except ValueError:
+        return False
+    return True
+
+
+def _select_projects(
+    projects: dict[str, Any], cwd: Path, all_projects: bool
+) -> list[tuple[str, Any]]:
+    items = [(str(key), value) for key, value in projects.items()]
+    if all_projects:
+        return items
+    matches: list[tuple[str, Any, int]] = []
+    for key, value in items:
+        if _project_matches_cwd(key, cwd):
+            matches.append((key, value, len(_normalize_project_path(key, cwd).parts)))
+    if not matches:
+        return []
+    best = max(depth for _, _, depth in matches)
+    return [(key, value) for key, value, depth in matches if depth == best]
+
+
+def _collect_block(
+    block: Any,
+    *,
+    source: str,
+    scope: str,
+    path: Path,
+    cwd: Path,
+    home: Path,
+    servers: list[ServerConfig],
+    warnings: list[str],
+) -> None:
+    if not isinstance(block, dict):
+        return
+    for name, raw in block.items():
+        if _is_disabled(raw):
+            continue
+        server = _server_from_entry(str(name), raw, source, scope)
+        if server is None:
+            warnings.append(f"{path}: invalid server entry {name!r}")
+        else:
+            servers.append(_expand_server(server, cwd=cwd, home=home))
+
+
+def _read_json(
+    path: Path,
+    scope: str,
+    *,
+    cwd: Path,
+    home: Path,
+    all_projects: bool,
+) -> tuple[list[ServerConfig], list[str]]:
     servers: list[ServerConfig] = []
     warnings: list[str] = []
     try:
-        data = json.loads(path.read_text(encoding="utf-8"))
+        data = parse_jsonc(path.read_text(encoding="utf-8"))
     except (OSError, ValueError) as exc:
         return [], [f"{path}: {exc}"]
     if not isinstance(data, dict):
         return [], [f"{path}: expected a JSON object"]
     source = str(path)
     block = data.get("mcpServers") or data.get("servers") or {}
-    if isinstance(block, dict):
-        for name, raw in block.items():
-            server = _server_from_entry(str(name), raw, source, scope)
-            if server is None:
-                warnings.append(f"{path}: invalid server entry {name!r}")
-            else:
-                servers.append(server)
+    _collect_block(
+        block,
+        source=source,
+        scope=scope,
+        path=path,
+        cwd=cwd,
+        home=home,
+        servers=servers,
+        warnings=warnings,
+    )
     projects = data.get("projects")
     if isinstance(projects, dict):
-        for project_path, project in projects.items():
+        for project_path, project in _select_projects(projects, cwd, all_projects):
             if not isinstance(project, dict):
                 continue
             project_block = project.get("mcpServers")
-            if not isinstance(project_block, dict):
-                continue
-            for name, raw in project_block.items():
-                server = _server_from_entry(str(name), raw, source, f"project:{project_path}")
-                if server is None:
-                    warnings.append(f"{path}: invalid server entry {name!r}")
-                else:
-                    servers.append(server)
+            _collect_block(
+                project_block,
+                source=source,
+                scope=f"project:{project_path}",
+                path=path,
+                cwd=cwd,
+                home=home,
+                servers=servers,
+                warnings=warnings,
+            )
     return servers, warnings
 
 
-def _read_toml(path: Path, scope: str) -> tuple[list[ServerConfig], list[str]]:
+def _read_toml(
+    path: Path,
+    scope: str,
+    *,
+    cwd: Path,
+    home: Path,
+) -> tuple[list[ServerConfig], list[str]]:
     servers: list[ServerConfig] = []
     warnings: list[str] = []
     try:
@@ -147,20 +366,42 @@ def _read_toml(path: Path, scope: str) -> tuple[list[ServerConfig], list[str]]:
     block = data.get("mcp_servers") or data.get("mcpServers") or {}
     if not isinstance(block, dict):
         return [], [f"{path}: expected [mcp_servers.<name>] tables"]
-    for name, raw in block.items():
-        server = _server_from_entry(str(name), raw, str(path), scope)
-        if server is None:
-            warnings.append(f"{path}: invalid server entry {name!r}")
-        else:
-            servers.append(server)
+    _collect_block(
+        block,
+        source=str(path),
+        scope=scope,
+        path=path,
+        cwd=cwd,
+        home=home,
+        servers=servers,
+        warnings=warnings,
+    )
     return servers, warnings
 
 
-def read_config_file(path: Path, scope: str = "project") -> tuple[list[ServerConfig], list[str]]:
-    """Read one JSON or TOML MCP config file."""
+def read_config_file(
+    path: Path,
+    scope: str = "project",
+    *,
+    cwd: Path | None = None,
+    home: Path | None = None,
+    all_projects: bool = False,
+) -> tuple[list[ServerConfig], list[str]]:
+    """Read one JSON, JSONC or TOML MCP config file."""
+    cwd = (cwd or Path.cwd()).resolve()
+    home = (home or Path.home()).resolve()
     if path.suffix.lower() == ".toml":
-        return _read_toml(path, scope)
-    return _read_json(path, scope)
+        return _read_toml(path, scope, cwd=cwd, home=home)
+    return _read_json(path, scope, cwd=cwd, home=home, all_projects=all_projects)
+
+
+def claude_desktop_config_path(home: Path) -> Path:
+    """Standard Claude Desktop config location for the current OS, rooted at ``home``."""
+    if sys.platform == "darwin":
+        return home / "Library" / "Application Support" / "Claude" / "claude_desktop_config.json"
+    if sys.platform == "win32":
+        return home / "AppData" / "Roaming" / "Claude" / "claude_desktop_config.json"
+    return home / ".config" / "Claude" / "claude_desktop_config.json"
 
 
 def _auto_candidates(cwd: Path, home: Path) -> list[tuple[Path, str]]:
@@ -173,6 +414,7 @@ def _auto_candidates(cwd: Path, home: Path) -> list[tuple[Path, str]]:
         (home / ".claude" / "settings.json", "user"),
         (home / ".cursor" / "mcp.json", "user"),
         (home / ".codex" / "config.toml", "user"),
+        (claude_desktop_config_path(home), "user"),
     ]
     return candidates
 
@@ -201,6 +443,7 @@ def load_servers(
     explicit: list[str] | None = None,
     cwd: Path | None = None,
     home: Path | None = None,
+    all_projects: bool = False,
 ) -> tuple[list[ServerConfig], list[str], list[str]]:
     """Return (servers, warnings, files_read).
 
@@ -242,7 +485,9 @@ def load_servers(
             warnings.append(f"config not found: {path}")
             continue
         files_read.append(resolved)
-        found, problems = read_config_file(path, scope)
+        found, problems = read_config_file(
+            path, scope, cwd=cwd, home=home, all_projects=all_projects
+        )
         servers.extend(found)
         warnings.extend(problems)
     deduped, _ = _dedupe(servers)

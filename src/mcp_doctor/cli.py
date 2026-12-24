@@ -20,7 +20,8 @@ def build_parser() -> argparse.ArgumentParser:
         prog="mcp-doctor",
         description=(
             "Audit local MCP server configs for context-token cost, suspicious tool "
-            "descriptions and slow responses. Reads Claude Code, Codex and Cursor configs."
+            "descriptions and slow responses. Reads Claude Code, Claude Desktop, Codex, "
+            "Cursor and VS Code configs."
         ),
     )
     parser.add_argument(
@@ -50,6 +51,11 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--cwd", default=None, help="Project directory to inspect (default: cwd)")
     parser.add_argument("--home", default=None, help="Home directory to inspect (default: home)")
     parser.add_argument(
+        "--all-projects",
+        action="store_true",
+        help="Load MCP servers from every project entry in ~/.claude.json",
+    )
+    parser.add_argument(
         "--min-grade",
         choices=GRADE_ORDER,
         default=None,
@@ -67,7 +73,12 @@ def main(argv: Sequence[str] | None = None) -> int:
     cwd = Path(args.cwd).expanduser().resolve() if args.cwd else Path.cwd()
     home = Path(args.home).expanduser().resolve() if args.home else Path.home()
     try:
-        servers, warnings, files = load_servers(explicit=args.config or None, cwd=cwd, home=home)
+        servers, warnings, files = load_servers(
+            explicit=args.config or None,
+            cwd=cwd,
+            home=home,
+            all_projects=args.all_projects,
+        )
         report: dict[str, Any] = analyze_servers(
             servers,
             probe=not args.no_probe,

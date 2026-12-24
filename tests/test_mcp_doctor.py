@@ -9,7 +9,12 @@ from typing import Any
 
 from mcp_doctor.analyze import analyze_servers, grade_report, meets_grade
 from mcp_doctor.cli import main
-from mcp_doctor.config import ServerConfig, load_servers
+from mcp_doctor.config import (
+    ServerConfig,
+    claude_desktop_config_path,
+    load_servers,
+    parse_jsonc,
+)
 from mcp_doctor.probe import probe_server
 from mcp_doctor.render import render_text
 from mcp_doctor.security import scan_tool_shadowing, scan_tools
@@ -58,7 +63,10 @@ def test_load_servers_json_toml_dedupe_and_secret_safety(tmp_path: Path) -> None
         json.dumps(
             {
                 "mcpServers": {"docs": {"command": "npx", "args": ["-y", "docs-mcp"]}},
-                "projects": {"/some/project": {"mcpServers": {"extra": {"command": "extra-mcp"}}}},
+                "projects": {
+                    str(cwd): {"mcpServers": {"extra": {"command": "extra-mcp"}}},
+                    "/some/other/project": {"mcpServers": {"unrelated": {"command": "other-mcp"}}},
+                },
             }
         ),
         encoding="utf-8",
@@ -116,6 +124,7 @@ def test_tool_shadowing_is_case_and_punctuation_insensitive() -> None:
     )
     assert len(findings) == 1
     assert findings[0].rule_id == "MCP-SEC-005"
+    assert findings[0].severity == "low"
     assert "one, two" in findings[0].server
 
 
@@ -210,3 +219,145 @@ def test_grade_report_ordering() -> None:
     )
     assert score == 57 and grade == "F"
     assert any("context cost" in reason for reason in reasons)
+
+
+def test_jsonc_comments_trailing_commas_and_https_urls(tmp_path: Path) -> None:
+    parsed = parse_jsonc(
+        """
+        {
+          // VS Code style comment
+          "mcpServers": {
+            "remote": {
+              "url": "https://example.test/mcp", /* keep the URL */
+            },
+          },
+        }
+        """
+    )
+    assert parsed["mcpServers"]["remote"]["url"] == "https://example.test/mcp"
+    config = tmp_path / "mcp.json"
+    config.write_text(
+        """
+        {
+          "servers": {
+            "docs": {
+              "command": "npx",
+              "args": ["-y", "docs-mcp"],
+            },
+          },
+        }
+        """,
+        encoding="utf-8",
+    )
+    servers, warnings, _files = load_servers(explicit=[str(config)], cwd=tmp_path, home=tmp_path)
+    assert warnings == []
+    assert [server.name for server in servers] == ["docs"]
+
+
+def test_multiline_toml_arrays_and_tables(tmp_path: Path) -> None:
+    config = tmp_path / "config.toml"
+    config.write_text(
+        "[mcp_servers.codex_stdio]\n"
+        'command = "python"\n'
+        "args = [\n"
+        '  "-m",\n'
+        '  "srv",\n'
+        "]\n"
+        "\n"
+        "[mcp_servers.codex_stdio.env]\n"
+        'API_KEY = "secret-env-value"\n'
+        'MODE = "test"\n',
+        encoding="utf-8",
+    )
+    servers, warnings, _files = load_servers(explicit=[str(config)], cwd=tmp_path, home=tmp_path)
+    assert warnings == []
+    assert len(servers) == 1
+    assert servers[0].args == ("-m", "srv")
+    assert servers[0].env["MODE"] == "test"
+
+
+def test_expands_variables_and_home_in_server_fields(tmp_path: Path, monkeypatch: object) -> None:
+    monkeypatch.setenv("MCP_DOCTOR_TEST_BIN", "custom-mcp")  # type: ignore[attr-defined]
+    config = tmp_path / ".mcp.json"
+    config.write_text(
+        json.dumps(
+            {
+                "mcpServers": {
+                    "local": {
+                        "command": "${MCP_DOCTOR_TEST_BIN}",
+                        "args": ["~/bin/server.js", "${CLAUDE_PROJECT_DIR}/tool"],
+                        "cwd": "~",
+                        "env": {"CACHE": "~/cache", "ROOT": "${CLAUDE_PROJECT_DIR}"},
+                    }
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
+    servers, warnings, _files = load_servers(explicit=[str(config)], cwd=tmp_path, home=tmp_path)
+    assert warnings == []
+    server = servers[0]
+    assert server.command == "custom-mcp"
+    assert server.args == (str(tmp_path / "bin" / "server.js"), f"{tmp_path}/tool")
+    assert server.cwd == str(tmp_path)
+    assert server.env["CACHE"] == str(tmp_path / "cache")
+    assert server.env["ROOT"] == str(tmp_path)
+
+
+def test_claude_json_projects_are_scoped_unless_all_projects(tmp_path: Path) -> None:
+    cwd = tmp_path / "project"
+    home = tmp_path / "home"
+    cwd.mkdir()
+    home.mkdir()
+    (home / ".claude.json").write_text(
+        json.dumps(
+            {
+                "projects": {
+                    str(cwd): {"mcpServers": {"current": {"command": "current-mcp"}}},
+                    str(tmp_path / "other"): {"mcpServers": {"other": {"command": "other-mcp"}}},
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
+    scoped, warnings, _files = load_servers(cwd=cwd, home=home)
+    assert warnings == []
+    assert [server.name for server in scoped] == ["current"]
+    all_servers, _warnings, _files = load_servers(cwd=cwd, home=home, all_projects=True)
+    assert sorted(server.name for server in all_servers) == ["current", "other"]
+
+
+def test_disabled_servers_are_skipped_without_warnings(tmp_path: Path) -> None:
+    config = tmp_path / ".mcp.json"
+    config.write_text(
+        json.dumps(
+            {
+                "mcpServers": {
+                    "active": {"command": "active-mcp"},
+                    "off": {"command": "off-mcp", "disabled": True},
+                    "also-off": {"command": "off-mcp", "enabled": False},
+                    "broken": {"note": "missing command"},
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
+    servers, warnings, _files = load_servers(explicit=[str(config)], cwd=tmp_path, home=tmp_path)
+    assert [server.name for server in servers] == ["active"]
+    assert warnings == [f"{config}: invalid server entry 'broken'"]
+
+
+def test_discovers_claude_desktop_config(tmp_path: Path) -> None:
+    cwd = tmp_path / "project"
+    home = tmp_path / "home"
+    cwd.mkdir()
+    desktop = claude_desktop_config_path(home)
+    desktop.parent.mkdir(parents=True)
+    desktop.write_text(
+        json.dumps({"mcpServers": {"desktop": {"command": "desktop-mcp"}}}),
+        encoding="utf-8",
+    )
+    servers, warnings, files = load_servers(cwd=cwd, home=home)
+    assert warnings == []
+    assert [server.name for server in servers] == ["desktop"]
+    assert str(desktop.resolve()) in files

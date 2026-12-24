@@ -10,7 +10,8 @@ const VERSION = '0.1.0';
 const USAGE = `Usage: mcp-doctor [scan] [options]
 
 Audit local MCP server configs for context-token cost, suspicious tool
-descriptions and slow responses. Reads Claude Code, Codex and Cursor configs.
+descriptions and slow responses. Reads Claude Code, Claude Desktop, Codex,
+Cursor and VS Code configs.
 
 Options:
   --config PATH       Read this config file or directory (repeatable)
@@ -19,6 +20,7 @@ Options:
   --timeout-ms N      Total probe timeout per server in ms (default: 3000)
   --cwd PATH          Project directory to inspect (default: cwd)
   --home PATH         Home directory to inspect (default: home)
+  --all-projects      Load MCP servers from every project in ~/.claude.json
   --min-grade A|B|C|D|F  Exit 1 when the overall grade is below this
   --version           Print the version
   -h, --help          Show this help
@@ -38,6 +40,7 @@ function parseArgs(argv) {
 		timeoutMs: 3000,
 		cwd: null,
 		home: null,
+		allProjects: false,
 		minGrade: null,
 	};
 	const valueOptions = new Map([
@@ -63,6 +66,10 @@ function parseArgs(argv) {
 		}
 		if (arg === '--no-probe') {
 			options.noProbe = true;
+			continue;
+		}
+		if (arg === '--all-projects') {
+			options.allProjects = true;
 			continue;
 		}
 		if (!arg.startsWith('-') && options.command === null) {
@@ -99,7 +106,12 @@ function parseArgs(argv) {
 async function run(options) {
 	const cwd = path.resolve(options.cwd || process.cwd());
 	const home = path.resolve(options.home || (process.env.HOME || process.env.USERPROFILE || process.cwd()));
-	const loaded = loadServers({ explicit: options.config, cwd, home });
+	const loaded = loadServers({
+		explicit: options.config,
+		cwd,
+		home,
+		allProjects: options.allProjects,
+	});
 	const report = await analyzeServers(loaded.servers, {
 		probe: !options.noProbe,
 		timeoutMs: options.timeoutMs,

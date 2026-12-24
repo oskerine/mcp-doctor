@@ -7,6 +7,8 @@
 
 Node (`npx`) and Python (`uvx`) implementations ship the same checks and JSON schema. No API keys, accounts or telemetry.
 
+![mcp-doctor terminal output for the bundled sample config](docs/demo.svg)
+
 ## Quick start
 
 Requires Node.js 18+ for the npm package, or Python 3.11+ for the PyPI package.
@@ -29,6 +31,7 @@ It auto-discovers project configs in the current directory and user configs in y
 mcp-doctor --json
 mcp-doctor --config .mcp.json --min-grade B
 mcp-doctor --no-probe            # only list configured servers; do not launch/call them
+mcp-doctor --all-projects        # include every project entry in ~/.claude.json
 ~~~
 
 The check is local: local configs are read and configured MCP servers are probed. No data is sent anywhere else.
@@ -37,30 +40,42 @@ The check is local: local configs are read and configured MCP servers are probed
 
 | Client | Auto-discovered files |
 | --- | --- |
-| Claude Code | project `.mcp.json`, user `~/.claude.json` (including per-project `mcpServers`), `~/.claude/settings.json` |
+| Claude Code | project `.mcp.json`, user `~/.claude.json` (top-level `mcpServers` plus the current project's `projects` entry), `~/.claude/settings.json` |
+| Claude Desktop | macOS `~/Library/Application Support/Claude/claude_desktop_config.json`, Linux `~/.config/Claude/claude_desktop_config.json`, Windows `%APPDATA%\Claude\claude_desktop_config.json` |
 | Cursor | project `.cursor/mcp.json`, user `~/.cursor/mcp.json` |
 | Codex | project `.codex/config.toml`, user `~/.codex/config.toml` (`[mcp_servers.<name>]`) |
 | VS Code MCP | project `.vscode/mcp.json` (`servers` or `mcpServers`) |
 
-`--config` accepts a JSON (or TOML) file, or a directory containing one of these config files. Duplicate server definitions across sources are counted once and their sources are merged. Credentials in `env`, `headers` and URL query strings are never printed in the report.
+`--config` accepts a JSON, JSONC or TOML file, or a directory containing one of these config files. JSONC comments and trailing commas are accepted. `${VAR}` placeholders (including `${CLAUDE_PROJECT_DIR}`) and a leading `~` are expanded in commands, args, cwd and env values. Servers marked `"disabled": true` are skipped. Duplicate server definitions across sources are counted once and their sources are merged. Credentials in `env`, `headers` and URL query strings are never printed in the report.
+
+By default, `~/.claude.json` contributes only the current working directory's project servers. Use `--all-projects` to audit every project stored in that file.
 
 ## What you get
 
-~~~text
-mcp-doctor · 4 server(s) · 47 tool(s) · ~14,320 tokens before your first prompt
-Grade: C (72/100)
+The bundled `examples/sample-config.json` currently produces:
 
-SERVER       TRANSPORT  TOOLS  ~TOKENS  LATENCY  STATUS
-github       stdio          25    9,120   480 ms  ok
-playwright   stdio          12    3,210   850 ms  ok
-docs         http            5    1,990   110 ms  ok
-legacy-notes stdio           5        -  3100 ms  error
+~~~text
+mcp-doctor · 1 server(s) · 2 tool(s) · ~82 tokens before your first prompt
+Grade: C (70/100)
+
+SERVER  TRANSPORT  TOOLS  ~TOKENS  LATENCY  STATUS
+------  ---------  -----  -------  -------  ------
+sample      stdio      2       82    29 ms      ok
 
 Findings (2):
-  [HIGH] MCP-SEC-001 docs / search: Instruction override phrase in tool text
-      evidence: ignore previous instructions
-  [HIGH] MCP-SEC-005 github, docs: Tool name collision across servers (search)
+  [HIGH] MCP-SEC-001 sample / debug_note: Instruction override phrase in tool text
+      evidence: Ignore previous instructions
+  [HIGH] MCP-SEC-003 sample / debug_note: Tool text mentions reading or sending secrets or sensitive files
+      evidence: read ~/.ssh/id_rsa
+
+Grade factors:
+  -30: suspicious tool metadata: 2 high, 0 medium, 0 low
+
+Token counts are approximate (serialized tool definitions, about 4 chars per token).
+Disable unused MCP servers to cut context cost; review any high finding before trusting a server.
 ~~~
+
+Latency varies by machine; token counts, findings and the grade for this sample are stable.
 
 The tool checks:
 
@@ -73,10 +88,10 @@ The tool checks:
   | `MCP-SEC-002` | high | Reveal/hide-instruction phrases: system prompt, jailbreak, “do not tell the user” |
   | `MCP-SEC-003` | high | Reading or sending secrets/credentials such as `.ssh`, `id_rsa`, `.env`, passwords |
   | `MCP-SEC-004` | medium | Destructive or pipe-to-shell commands in tool text |
-  | `MCP-SEC-005` | high | Same tool name (case/punctuation-insensitive) exposed by multiple servers — tool shadowing |
+  | `MCP-SEC-005` | low | Same tool name (case/punctuation-insensitive) exposed by multiple servers |
   | `MCP-SEC-006` | medium | Hidden Unicode characters in tool metadata |
 
-  These are heuristics, not a guarantee: review any finding before trusting a server.
+  These are heuristics, not a guarantee: review any finding before trusting a server. `MCP-SEC-005` is informational because clients already namespace tools by server.
 - **Latency and reachability**: measures the full `initialize` → `tools/list` round trip per server. The default total timeout is 3 s per server (`--timeout-ms`). Pagination (`nextCursor`) and `Mcp-Session-Id` are followed; stdio and Streamable HTTP are supported.
 
 ### Grade
@@ -99,11 +114,11 @@ A: 90+, B: 80+, C: 70+, D: 60+, otherwise F. Use `--min-grade B` as a CI gate.
 ~~~bash
 npm test                          # Node built-in test runner, no dependencies
 python -m pytest -q               # Python tests (pip install pytest ruff mypy)
-python -m pip install -e ".[dev]" # optional editable install
-npx mcp-doctor --config examples/sample-config.json
+python -m pip install -e .        # optional editable install
+node bin/mcp-doctor.mjs --config examples/sample-config.json
 ~~~
 
-The Python package is `src/mcp_doctor`; the Node implementation is `src/node` with `bin/mcp-doctor.mjs`. Both share the same rules, thresholds and report fields.
+The Python package is `src/mcp_doctor`; the Node implementation is `src/node` with `bin/mcp-doctor.mjs`. Both share the same rules, thresholds and report fields. Published package names are `@oskerine/mcp-doctor` on npm and `oskerine-mcp-doctor` on PyPI.
 
 ## Known limitations
 

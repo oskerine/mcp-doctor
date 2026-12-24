@@ -140,7 +140,7 @@ def scan_tool_shadowing(
         findings.append(
             Finding(
                 "MCP-SEC-005",
-                "high",
+                "low",
                 ", ".join(servers),
                 by_server[servers[0]][1],
                 f"Tool name collision across servers ({normalized})",

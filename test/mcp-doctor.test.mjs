@@ -8,7 +8,12 @@ import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 
 import { analyzeServers, gradeReport, meetsGrade } from '../src/node/analyze.mjs';
-import { loadServers, publicServer } from '../src/node/config.mjs';
+import {
+	claudeDesktopConfigPath,
+	loadServers,
+	parseJsonc,
+	publicServer,
+} from '../src/node/config.mjs';
 import { probeServer } from '../src/node/probe.mjs';
 import { scanToolShadowing, scanTools } from '../src/node/security.mjs';
 import { estimateTokens } from '../src/node/tokens.mjs';
@@ -48,7 +53,10 @@ test('loads JSON and TOML configs, dedupes and hides secrets', () => {
 		path.join(home, '.claude.json'),
 		JSON.stringify({
 			mcpServers: { docs: { command: 'npx', args: ['-y', 'docs-mcp'] } },
-			projects: { '/some/project': { mcpServers: { extra: { command: 'extra-mcp' } } } },
+			projects: {
+				[cwd]: { mcpServers: { extra: { command: 'extra-mcp' } } },
+				'/some/other/project': { mcpServers: { unrelated: { command: 'other-mcp' } } },
+			},
 		}),
 	);
 	const { servers, warnings, files } = loadServers({ cwd, home });
@@ -109,6 +117,7 @@ test('tool shadowing is case and punctuation insensitive', () => {
 	]);
 	assert.equal(findings.length, 1);
 	assert.equal(findings[0].rule_id, 'MCP-SEC-005');
+	assert.equal(findings[0].severity, 'low');
 	assert.match(findings[0].server, /one/);
 	assert.match(findings[0].server, /two/);
 });
@@ -238,4 +247,146 @@ test('CLI emits JSON and enforces --min-grade', () => {
 	});
 	assert.equal(second.status, 1);
 	assert.match(second.stderr, /below required A/);
+});
+
+test('parses JSONC comments, trailing commas and https URLs', () => {
+	const parsed = parseJsonc(`{
+		// VS Code style comment
+		"mcpServers": {
+			"remote": {
+				"url": "https://example.test/mcp", /* keep the URL */
+			},
+		},
+	}`);
+	assert.equal(parsed.mcpServers.remote.url, 'https://example.test/mcp');
+	const root = tempDir();
+	const config = path.join(root, 'mcp.json');
+	fs.writeFileSync(
+		config,
+		`{
+			"servers": {
+				"docs": {
+					"command": "npx",
+					"args": ["-y", "docs-mcp"],
+				},
+			},
+		}`,
+	);
+	const { servers, warnings } = loadServers({ explicit: [config], cwd: root, home: root });
+	assert.deepEqual(warnings, []);
+	assert.deepEqual(servers.map((server) => server.name), ['docs']);
+});
+
+test('parses multi-line TOML arrays and tables', () => {
+	const root = tempDir();
+	const config = path.join(root, 'config.toml');
+	fs.writeFileSync(
+		config,
+		`[mcp_servers.codex_stdio]
+command = "python"
+args = [
+  "-m",
+  "srv",
+]
+
+[mcp_servers.codex_stdio.env]
+API_KEY = "secret-env-value"
+MODE = "test"
+`,
+	);
+	const { servers, warnings } = loadServers({ explicit: [config], cwd: root, home: root });
+	assert.deepEqual(warnings, []);
+	assert.equal(servers.length, 1);
+	assert.deepEqual(servers[0].args, ['-m', 'srv']);
+	assert.equal(servers[0].env.MODE, 'test');
+});
+
+test('expands variables and home directories in server fields', () => {
+	const root = tempDir();
+	const previous = process.env.MCP_DOCTOR_TEST_BIN;
+	process.env.MCP_DOCTOR_TEST_BIN = 'custom-mcp';
+	try {
+		const config = path.join(root, '.mcp.json');
+		fs.writeFileSync(
+			config,
+			JSON.stringify({
+				mcpServers: {
+					local: {
+						command: '${MCP_DOCTOR_TEST_BIN}',
+						args: ['~/bin/server.js', '${CLAUDE_PROJECT_DIR}/tool'],
+						cwd: '~',
+						env: { CACHE: '~/cache', ROOT: '${CLAUDE_PROJECT_DIR}' },
+					},
+				},
+			}),
+		);
+		const { servers, warnings } = loadServers({ explicit: [config], cwd: root, home: root });
+		assert.deepEqual(warnings, []);
+		assert.equal(servers[0].command, 'custom-mcp');
+		assert.deepEqual(servers[0].args, [path.join(root, 'bin', 'server.js'), `${root}/tool`]);
+		assert.equal(servers[0].cwd, root);
+		assert.equal(servers[0].env.CACHE, path.join(root, 'cache'));
+		assert.equal(servers[0].env.ROOT, root);
+	} finally {
+		if (previous === undefined) delete process.env.MCP_DOCTOR_TEST_BIN;
+		else process.env.MCP_DOCTOR_TEST_BIN = previous;
+	}
+});
+
+test('scopes ~/.claude.json projects unless --all-projects is set', () => {
+	const root = tempDir();
+	const cwd = path.join(root, 'project');
+	const home = path.join(root, 'home');
+	fs.mkdirSync(cwd, { recursive: true });
+	fs.mkdirSync(home, { recursive: true });
+	fs.writeFileSync(
+		path.join(home, '.claude.json'),
+		JSON.stringify({
+			projects: {
+				[cwd]: { mcpServers: { current: { command: 'current-mcp' } } },
+				[path.join(root, 'other')]: { mcpServers: { other: { command: 'other-mcp' } } },
+			},
+		}),
+	);
+	const scoped = loadServers({ cwd, home });
+	assert.deepEqual(scoped.warnings, []);
+	assert.deepEqual(scoped.servers.map((server) => server.name), ['current']);
+	const all = loadServers({ cwd, home, allProjects: true });
+	assert.deepEqual(
+		all.servers.map((server) => server.name).sort(),
+		['current', 'other'],
+	);
+});
+
+test('skips disabled servers without warnings', () => {
+	const root = tempDir();
+	const config = path.join(root, '.mcp.json');
+	fs.writeFileSync(
+		config,
+		JSON.stringify({
+			mcpServers: {
+				active: { command: 'active-mcp' },
+				off: { command: 'off-mcp', disabled: true },
+				'also-off': { command: 'off-mcp', enabled: false },
+				broken: { note: 'missing command' },
+			},
+		}),
+	);
+	const { servers, warnings } = loadServers({ explicit: [config], cwd: root, home: root });
+	assert.deepEqual(servers.map((server) => server.name), ['active']);
+	assert.deepEqual(warnings, [`${config}: invalid server entry "broken"`]);
+});
+
+test('discovers Claude Desktop configs', () => {
+	const root = tempDir();
+	const cwd = path.join(root, 'project');
+	const home = path.join(root, 'home');
+	fs.mkdirSync(cwd, { recursive: true });
+	const desktop = claudeDesktopConfigPath(home);
+	fs.mkdirSync(path.dirname(desktop), { recursive: true });
+	fs.writeFileSync(desktop, JSON.stringify({ mcpServers: { desktop: { command: 'desktop-mcp' } } }));
+	const { servers, warnings, files } = loadServers({ cwd, home });
+	assert.deepEqual(warnings, []);
+	assert.deepEqual(servers.map((server) => server.name), ['desktop']);
+	assert.ok(files.includes(fs.realpathSync(desktop)));
 });
