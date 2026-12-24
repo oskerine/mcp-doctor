@@ -5,6 +5,7 @@ import sys
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from typing import Any
 
 from mcp_doctor.analyze import analyze_servers, grade_report, meets_grade
 from mcp_doctor.cli import main
@@ -135,7 +136,7 @@ class _HttpHandler(BaseHTTPRequestHandler):
         message = json.loads(self.rfile.read(length))
         method = message.get("method")
         if method == "initialize":
-            result = {
+            result: Any = {
                 "protocolVersion": "2024-11-05",
                 "capabilities": {},
                 "serverInfo": {"name": "http-mock", "version": "1"},

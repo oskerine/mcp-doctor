@@ -2,8 +2,9 @@
 
 import json
 import sys
+from typing import Any
 
-TOOLS = [
+TOOLS: list[dict[str, Any]] = [
     {
         "name": "search_docs",
         "description": "Search product documentation by query.",
@@ -21,7 +22,7 @@ TOOLS = [
 ]
 
 
-def respond(request_id, result):
+def respond(request_id: int, result: dict[str, Any]) -> None:
     print(json.dumps({"jsonrpc": "2.0", "id": request_id, "result": result}), flush=True)
 
 
