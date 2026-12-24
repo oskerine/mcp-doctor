@@ -27,6 +27,15 @@ const RULES = [
 	],
 ];
 
+export const RULE_SEVERITIES = Object.freeze({
+	'MCP-SEC-001': 'high',
+	'MCP-SEC-002': 'high',
+	'MCP-SEC-003': 'high',
+	'MCP-SEC-004': 'medium',
+	'MCP-SEC-005': 'low',
+	'MCP-SEC-006': 'medium',
+});
+
 const HIDDEN_CHARS = /[\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u206f\ufeff]/;
 
 function toolText(tool) {

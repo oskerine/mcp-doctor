@@ -390,3 +390,38 @@ test('discovers Claude Desktop configs', () => {
 	assert.deepEqual(servers.map((server) => server.name), ['desktop']);
 	assert.ok(files.includes(fs.realpathSync(desktop)));
 });
+
+test('CLI rejects invalid severity config with exit code 2', () => {
+	const root = tempDir();
+	fs.writeFileSync(path.join(root, '.mcp-doctor.json'), '{invalid');
+	const result = spawnSync(process.execPath, [bin, '--cwd', root, '--no-probe', '--json'], { encoding: 'utf8' });
+	assert.equal(result.status, 2);
+	assert.match(result.stderr, /cannot read valid JSON/);
+});
+
+test('CLI applies disabled rules before report grading', () => {
+	const root = tempDir();
+	const config = path.join(root, '.mcp.json');
+	fs.writeFileSync(config, JSON.stringify({
+		mcpServers: { mock: { command: process.execPath, args: [mock] } },
+	}));
+	fs.writeFileSync(path.join(root, '.mcp-doctor.json'), JSON.stringify({
+		rules: {
+			'MCP-SEC-001': 'off',
+			'MCP-SEC-002': 'off',
+			'MCP-SEC-003': 'off',
+			'MCP-SEC-004': 'off',
+			'MCP-SEC-005': 'off',
+			'MCP-SEC-006': 'off',
+		},
+	}));
+	const result = spawnSync(process.execPath, [bin, '--cwd', root, '--home', root, '--config', config, '--json'], { encoding: 'utf8' });
+	assert.equal(result.status, 0, result.stderr);
+	const report = JSON.parse(result.stdout);
+	assert.equal(report.findings.length, 0);
+	assert.equal(report.summary.high, 0);
+	assert.equal(report.summary.medium, 0);
+	assert.equal(report.summary.low, 0);
+	assert.equal(report.summary.score, 100);
+	assert.equal(report.summary.grade, 'A');
+});

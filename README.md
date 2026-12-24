@@ -111,6 +111,21 @@ Score starts at 100 and subtracts:
 
 A: 90+, B: 80+, C: 70+, D: 60+, otherwise F. Use `--min-grade B` as a CI gate.
 
+## Per-rule severity overrides
+
+Create a `.mcp-doctor.json` file in the project directory selected by `--cwd` (the current working directory by default) to customize individual security-rule severities:
+
+~~~json
+{
+  "rules": {
+    "MCP-SEC-005": "off",
+    "MCP-SEC-006": "high"
+  }
+}
+~~~
+
+Allowed severity values are `high`, `medium`, `low` and `off`. An `off` rule is excluded from findings and grade calculations. Severity changes are applied before the overall grade is calculated. Unknown rule IDs and invalid severity values are reported as usage errors. Without this file, the built-in severities and report behavior are unchanged.
+
 ## JSON output
 
 `--json` prints a stable report with `schemaVersion`, `warnings`, `configs`, `servers` (public config, status, error, `latencyMs`, `initializeMs`, `toolsMs`, `toolCount`, `tokens`, per-tool summaries and findings), top-level `findings`, `summary` and `gradeReasons`.

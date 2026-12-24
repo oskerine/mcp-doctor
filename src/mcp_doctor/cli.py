@@ -12,6 +12,7 @@ from typing import Any
 from . import __version__
 from .analyze import GRADE_ORDER, analyze_servers, meets_grade
 from .config import load_servers
+from .overrides import SeverityConfigError, load_severity_overrides
 from .render import render_text
 
 
@@ -79,12 +80,17 @@ def main(argv: Sequence[str] | None = None) -> int:
             home=home,
             all_projects=args.all_projects,
         )
+        try:
+            severity_overrides = load_severity_overrides(cwd)
+        except SeverityConfigError as exc:
+            parser.error(str(exc))
         report: dict[str, Any] = analyze_servers(
             servers,
             probe=not args.no_probe,
             timeout_ms=args.timeout_ms,
             warnings=warnings,
             files=files,
+            severity_overrides=severity_overrides,
         )
         report["cwd"] = str(cwd)
         if args.json:

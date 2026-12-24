@@ -7,6 +7,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 
+import pytest
+
 from mcp_doctor.analyze import analyze_servers, grade_report, meets_grade
 from mcp_doctor.cli import main
 from mcp_doctor.config import (
@@ -361,3 +363,48 @@ def test_discovers_claude_desktop_config(tmp_path: Path) -> None:
     assert warnings == []
     assert [server.name for server in servers] == ["desktop"]
     assert str(desktop.resolve()) in files
+
+
+def test_cli_rejects_invalid_severity_config_with_exit_code_2(tmp_path: Path) -> None:
+    from mcp_doctor.cli import main
+
+    (tmp_path / ".mcp-doctor.json").write_text("{invalid", encoding="utf-8")
+    with pytest.raises(SystemExit) as exc_info:
+        main(["--cwd", str(tmp_path), "--no-probe", "--json"])
+    assert exc_info.value.code == 2
+
+
+def test_cli_applies_disabled_rules_before_report_grading(tmp_path: Path, capsys: object) -> None:
+    from mcp_doctor.cli import main
+
+    config = tmp_path / ".mcp.json"
+    config.write_text(
+        json.dumps({"mcpServers": {"mock": {"command": sys.executable, "args": [str(MOCK)]}}}),
+        encoding="utf-8",
+    )
+    (tmp_path / ".mcp-doctor.json").write_text(
+        json.dumps(
+            {
+                "rules": {
+                    "MCP-SEC-001": "off",
+                    "MCP-SEC-002": "off",
+                    "MCP-SEC-003": "off",
+                    "MCP-SEC-004": "off",
+                    "MCP-SEC-005": "off",
+                    "MCP-SEC-006": "off",
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
+    code = main(
+        ["--cwd", str(tmp_path), "--home", str(tmp_path), "--config", str(config), "--json"]
+    )
+    assert code == 0
+    report = json.loads(capsys.readouterr().out)  # type: ignore[attr-defined]
+    assert report["findings"] == []
+    assert report["summary"]["high"] == 0
+    assert report["summary"]["medium"] == 0
+    assert report["summary"]["low"] == 0
+    assert report["summary"]["score"] == 100
+    assert report["summary"]["grade"] == "A"

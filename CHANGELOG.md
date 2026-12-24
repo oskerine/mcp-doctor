@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Add per-rule security severity overrides via `.mcp-doctor.json`, with validation and matching Python/Node CLI behavior.
+
 ## 0.1.1 (2026-12-24)
 
 - Exclude Python bytecode (`__pycache__`, `*.pyc`) from the npm package.

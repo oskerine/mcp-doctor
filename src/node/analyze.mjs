@@ -3,6 +3,7 @@ import { publicServer } from './config.mjs';
 import { probeServer } from './probe.mjs';
 import { scanTools, scanToolShadowing } from './security.mjs';
 import { toolTokens } from './tokens.mjs';
+import { applySeverityOverrides } from './overrides.mjs';
 
 export const GRADE_ORDER = ['A', 'B', 'C', 'D', 'F'];
 const THRESHOLDS = [
@@ -82,7 +83,7 @@ async function serverResult(cfg, probe, timeoutMs) {
 
 export async function analyzeServers(
 	configs,
-	{ probe = true, timeoutMs = 3000, warnings = [], files = [] } = {},
+	{ probe = true, timeoutMs = 3000, warnings = [], files = [], severityOverrides = {} } = {},
 ) {
 	const servers = [];
 	for (const cfg of configs) servers.push(await serverResult(cfg, probe, timeoutMs));
@@ -99,6 +100,11 @@ export async function analyzeServers(
 			}
 		}
 	}
+	const effectiveFindings = applySeverityOverrides(findings, severityOverrides);
+	const filteredByServer = servers.map((server) => applySeverityOverrides(server.findings, severityOverrides));
+	findings.length = 0;
+	findings.push(...effectiveFindings);
+	servers.forEach((server, index) => { server.findings = filteredByServer[index]; });
 	const totalTokens = servers.reduce((sum, server) => sum + (server.tokens || 0), 0);
 	const totalTools = servers.reduce((sum, server) => sum + server.toolCount, 0);
 	const count = (severity) => findings.filter((finding) => finding.severity === severity).length;
