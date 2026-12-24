@@ -34,6 +34,9 @@ Repository = "https://github.com/oskerine/mcp-doctor"
 Issues = "https://github.com/oskerine/mcp-doctor/issues"
 Changelog = "https://github.com/oskerine/mcp-doctor/blob/main/CHANGELOG.md"
 
+[tool.hatch.build.targets.wheel]
+packages = ["src/mcp_doctor"]
+
 [tool.hatch.build.targets.sdist]
 include = ["src", "tests", "examples", "README.md", "CHANGELOG.md", "LICENSE"]
 exclude = [".venv*", "**/__pycache__"]
