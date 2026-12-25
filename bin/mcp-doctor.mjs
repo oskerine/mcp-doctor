@@ -6,8 +6,9 @@ import { analyzeServers, GRADE_ORDER, meetsGrade } from '../src/node/analyze.mjs
 import { loadServers } from '../src/node/config.mjs';
 import { renderText } from '../src/node/render.mjs';
 import { loadSeverityOverrides } from '../src/node/overrides.mjs';
+import { CallSpecError, parseCallSpec } from '../src/node/calls.mjs';
 
-const VERSION = '0.1.1';
+const VERSION = '0.2.0';
 const USAGE = `Usage: mcp-doctor [scan] [options]
 
 Audit local MCP server configs for context-token cost, suspicious tool
@@ -23,6 +24,10 @@ Options:
   --home PATH         Home directory to inspect (default: home)
   --all-projects      Load MCP servers from every project in ~/.claude.json
   --min-grade A|B|C|D|F  Exit 1 when the overall grade is below this
+  --probe-calls       Also call tools with no required arguments and
+                      readOnlyHint=true, and measure response payload tokens
+  --call SPEC         Call one tool and measure its response payload (repeatable):
+                      server:tool, server:tool={"key":"val"}, tool or tool={...}
   --version           Print the version
   -h, --help          Show this help
 `;
@@ -43,6 +48,8 @@ function parseArgs(argv) {
 		home: null,
 		allProjects: false,
 		minGrade: null,
+		probeCalls: false,
+		calls: [],
 	};
 	const valueOptions = new Map([
 		['--config', 'config'],
@@ -73,6 +80,17 @@ function parseArgs(argv) {
 			options.allProjects = true;
 			continue;
 		}
+		if (arg === '--probe-calls') {
+			options.probeCalls = true;
+			continue;
+		}
+		if (arg === '--call' || arg.startsWith('--call=')) {
+			// Keep everything after the first '=' verbatim: JSON arguments contain '='.
+			const value = arg.startsWith('--call=') ? arg.slice('--call='.length) : argv[++i];
+			if (value === undefined) fail('missing value for --call');
+			options.calls.push(value);
+			continue;
+		}
 		if (!arg.startsWith('-') && options.command === null) {
 			if (arg !== 'scan') fail(`unknown command: ${arg}\n\n${USAGE}`);
 			options.command = arg;
@@ -101,6 +119,18 @@ function parseArgs(argv) {
 	if (options.minGrade !== null && !GRADE_ORDER.includes(options.minGrade)) {
 		fail(`--min-grade must be one of ${GRADE_ORDER.join(', ')}`);
 	}
+	options.callSpecs = [];
+	for (const spec of options.calls) {
+		try {
+			options.callSpecs.push(parseCallSpec(spec));
+		} catch (error) {
+			if (error instanceof CallSpecError) fail(error.message);
+			throw error;
+		}
+	}
+	if ((options.probeCalls || options.callSpecs.length) && options.noProbe) {
+		fail('--probe-calls and --call cannot be combined with --no-probe');
+	}
 	return options;
 }
 
@@ -125,6 +155,8 @@ async function run(options) {
 		warnings: loaded.warnings,
 		files: loaded.files,
 		severityOverrides,
+		probeCalls: options.probeCalls,
+		callSpecs: options.callSpecs,
 	});
 	report.cwd = cwd;
 	if (options.json) process.stdout.write(JSON.stringify(report, null, 2) + '\n');

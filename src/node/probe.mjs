@@ -1,9 +1,10 @@
 /** MCP probes over stdio (newline-delimited JSON-RPC) and Streamable HTTP. */
 import { spawn } from 'node:child_process';
 import { performance } from 'node:perf_hooks';
+import { callRequest, shouldInvoke } from './calls.mjs';
 
 export const PROTOCOL_VERSION = '2024-11-05';
-const CLIENT_INFO = { name: 'mcp-doctor', version: '0.1.1' };
+const CLIENT_INFO = { name: 'mcp-doctor', version: '0.2.0' };
 
 export class ProbeError extends Error {}
 
@@ -28,7 +29,7 @@ function rpcError(error) {
 	return 'JSON-RPC error: ' + (error && typeof error === 'object' && error.message ? error.message : String(error));
 }
 
-async function probeStdio(cfg, timeoutMs) {
+async function probeStdio(cfg, timeoutMs, planner) {
 	const start = performance.now();
 	const deadline = Date.now() + timeoutMs;
 	let child;
@@ -82,8 +83,12 @@ async function probeStdio(cfg, timeoutMs) {
 				const waiter = pending.get(message.id);
 				pending.delete(message.id);
 				clearTimeout(waiter.timer);
-				if (message.error !== undefined) waiter.reject(new ProbeError(rpcError(message.error)));
-				else waiter.resolve(message.result && typeof message.result === 'object' ? message.result : {});
+				if (message.error !== undefined) {
+					if (waiter.allowRpcError) waiter.resolve({ result: null, error: rpcError(message.error) });
+					else waiter.reject(new ProbeError(rpcError(message.error)));
+				} else if (waiter.allowRpcError) {
+					waiter.resolve({ result: message.result === undefined ? null : message.result, error: null });
+				} else waiter.resolve(message.result && typeof message.result === 'object' ? message.result : {});
 			}
 		});
 	}
@@ -93,7 +98,7 @@ async function probeStdio(cfg, timeoutMs) {
 		rejectAll(new ProbeError('server closed stdout' + (tail ? `: ${tail}` : '')));
 	});
 
-	function waitFor(id) {
+	function waitFor(id, callTimeoutMs = null, allowRpcError = false) {
 		return new Promise((resolve, reject) => {
 			if (spawnError) {
 				reject(new ProbeError(String(spawnError.message || spawnError)));
@@ -103,7 +108,7 @@ async function probeStdio(cfg, timeoutMs) {
 				reject(new ProbeError('server closed stdout'));
 				return;
 			}
-			const remaining = deadline - Date.now();
+			const remaining = callTimeoutMs === null ? deadline - Date.now() : callTimeoutMs;
 			if (remaining <= 0) {
 				reject(new ProbeError(`timed out after ${timeoutMs} ms`));
 				return;
@@ -112,7 +117,7 @@ async function probeStdio(cfg, timeoutMs) {
 				pending.delete(id);
 				reject(new ProbeError(`timed out after ${timeoutMs} ms`));
 			}, remaining);
-			pending.set(id, { resolve, reject, timer });
+			pending.set(id, { resolve, reject, timer, allowRpcError });
 		});
 	}
 
@@ -142,6 +147,29 @@ async function probeStdio(cfg, timeoutMs) {
 			if (!cursor) break;
 		}
 		const latencyMs = roundedMs(start);
+		const callOutcomes = [];
+		if (planner) {
+			const plan = planner(tools);
+			for (let index = 0; index < plan.length; index++) {
+				const planned = plan[index];
+				if (!shouldInvoke(planned)) {
+					callOutcomes.push(null);
+					continue;
+				}
+				const callStart = performance.now();
+				try {
+					send(callRequest(1000 + index, planned));
+					const outcome = await waitFor(1000 + index, timeoutMs, true);
+					callOutcomes.push({ ...outcome, latencyMs: roundedMs(callStart) });
+				} catch (error) {
+					callOutcomes.push({
+						result: null,
+						error: error instanceof ProbeError ? error.message : String(error.message || error),
+						latencyMs: roundedMs(callStart),
+					});
+				}
+			}
+		}
 		return {
 			status: 'ok',
 			error: null,
@@ -149,6 +177,7 @@ async function probeStdio(cfg, timeoutMs) {
 			initializeMs: initMs,
 			toolsMs: Math.round(Math.max(0, latencyMs - initMs) * 10) / 10,
 			latencyMs,
+			callOutcomes,
 		};
 	} catch (error) {
 		return {
@@ -209,14 +238,14 @@ function jsonOrSse(text, requestId) {
 	return null;
 }
 
-async function probeHttp(cfg, timeoutMs) {
+async function probeHttp(cfg, timeoutMs, planner) {
 	const start = performance.now();
 	if (!cfg.url) return { status: 'error', error: 'missing URL', tools: [], initializeMs: null, toolsMs: null, latencyMs: 0 };
 	let sessionId = null;
 	let protocol = PROTOCOL_VERSION;
 
-	async function post(payload, expectedId) {
-		const remaining = timeoutMs - (performance.now() - start);
+	async function post(payload, expectedId, callTimeoutMs = null, allowRpcError = false) {
+		const remaining = callTimeoutMs === null ? timeoutMs - (performance.now() - start) : callTimeoutMs;
 		if (remaining <= 0) throw new ProbeError(`timed out after ${timeoutMs} ms`);
 		const headers = {
 			...(cfg.headers || {}),
@@ -246,7 +275,11 @@ async function probeHttp(cfg, timeoutMs) {
 		if (expectedId === null) return {};
 		const message = jsonOrSse(text, expectedId);
 		if (!message) throw new ProbeError('invalid or missing JSON-RPC response');
-		if (message.error !== undefined) throw new ProbeError(rpcError(message.error));
+		if (message.error !== undefined) {
+			if (allowRpcError) return { result: null, error: rpcError(message.error) };
+			throw new ProbeError(rpcError(message.error));
+		}
+		if (allowRpcError) return { result: message.result === undefined ? null : message.result, error: null };
 		return message.result && typeof message.result === 'object' ? message.result : {};
 	}
 
@@ -273,6 +306,28 @@ async function probeHttp(cfg, timeoutMs) {
 			if (!cursor) break;
 		}
 		const latencyMs = roundedMs(start);
+		const callOutcomes = [];
+		if (planner) {
+			const plan = planner(tools);
+			for (let index = 0; index < plan.length; index++) {
+				const planned = plan[index];
+				if (!shouldInvoke(planned)) {
+					callOutcomes.push(null);
+					continue;
+				}
+				const callStart = performance.now();
+				try {
+					const outcome = await post(callRequest(1000 + index, planned), 1000 + index, timeoutMs, true);
+					callOutcomes.push({ ...outcome, latencyMs: roundedMs(callStart) });
+				} catch (error) {
+					callOutcomes.push({
+						result: null,
+						error: error instanceof ProbeError ? error.message : String(error.message || error),
+						latencyMs: roundedMs(callStart),
+					});
+				}
+			}
+		}
 		return {
 			status: 'ok',
 			error: null,
@@ -280,6 +335,7 @@ async function probeHttp(cfg, timeoutMs) {
 			initializeMs: initMs,
 			toolsMs: Math.round(Math.max(0, latencyMs - initMs) * 10) / 10,
 			latencyMs,
+			callOutcomes,
 		};
 	} catch (error) {
 		return {
@@ -293,8 +349,8 @@ async function probeHttp(cfg, timeoutMs) {
 	}
 }
 
-export async function probeServer(cfg, timeoutMs = 3000) {
-	if (cfg.transport === 'stdio') return probeStdio(cfg, timeoutMs);
-	if (cfg.transport === 'http') return probeHttp(cfg, timeoutMs);
+export async function probeServer(cfg, timeoutMs = 3000, planner = null) {
+	if (cfg.transport === 'stdio') return probeStdio(cfg, timeoutMs, planner);
+	if (cfg.transport === 'http') return probeHttp(cfg, timeoutMs, planner);
 	return { status: 'error', error: `unsupported transport: ${cfg.transport}`, tools: [], initializeMs: null, toolsMs: null, latencyMs: null };
 }

@@ -1,6 +1,6 @@
 {
   "name": "@oskerine/mcp-doctor",
-  "version": "0.1.1",
+  "version": "0.2.0",
   "description": "Audit local MCP servers for context-token cost, suspicious tool descriptions and latency.",
   "license": "MIT",
   "type": "module",

@@ -1,5 +1,68 @@
 /** Human-readable terminal rendering for an mcp-doctor report. */
 
+function num(value) {
+	return typeof value === 'number' ? value.toLocaleString('en-US') : '-';
+}
+
+function renderCalls(report) {
+	const summary = report.summary;
+	const calls = report.callProbes || [];
+	const lines = [
+		'',
+		`Response payload probes (${calls.length} call(s) · ` +
+			`~${num(summary.responseTokens || 0)} response tokens · ` +
+			`${num(summary.responseBytes || 0)} bytes · ` +
+			`tools/list schemas ~${num(summary.tokens || 0)} tokens):`,
+	];
+	if (!calls.length) {
+		lines.push('  no safe zero-argument read-only tools were called');
+		return lines;
+	}
+	const header = ['SERVER', 'TOOL', '~SCHEMA', '~RESPONSE', 'BYTES', 'LATENCY', 'STATUS'];
+	const schemaByServer = new Map(
+		report.servers.map((server) => [
+			String(server.name),
+			new Map((server.tools || []).map((tool) => [String(tool.name), tool.tokens])),
+		]),
+	);
+	const rows = calls.map((call) => {
+		const server = call.server === null || call.server === undefined ? '-' : String(call.server);
+		const schema = schemaByServer.get(server)?.get(String(call.tool));
+		return [
+			server,
+			String(call.tool),
+			num(schema),
+			num(call.responseTokens),
+			num(call.responseBytes),
+			typeof call.latencyMs === 'number' ? `${Math.round(call.latencyMs)} ms` : '-',
+			call.isError ? 'error' : 'ok',
+		];
+	});
+	const widths = header.map((name, i) => Math.max(name.length, ...rows.map((row) => row[i].length)));
+	widths[0] = Math.min(widths[0], 32);
+	widths[1] = Math.min(widths[1], 32);
+	const fmt = (row) =>
+		row.map((cell, i) => (i < 2 ? cell.slice(0, widths[i]).padEnd(widths[i]) : cell.padStart(widths[i]))).join('  ').trimEnd();
+	lines.push(fmt(header));
+	lines.push(widths.map((width) => '-'.repeat(width)).join('  '));
+	for (const row of rows) lines.push(fmt(row));
+	for (const call of calls) {
+		if (call.isError && call.error) {
+			const server = call.server === null || call.server === undefined ? '' : `${call.server} / `;
+			lines.push(`  ! ${server}${call.tool}: ${call.error}`);
+		}
+	}
+	for (const server of report.servers) {
+		if (server.callProbes && server.callProbes.length) {
+			lines.push(
+				`  ${server.name}: tools/list ~${num(server.tokens)} tokens, ` +
+					`responses ~${num(server.responseTokens)} tokens (${server.callProbes.length} call(s))`,
+			);
+		}
+	}
+	return lines;
+}
+
 export function renderText(report) {
 	const summary = report.summary;
 	const lines = [];
@@ -34,6 +97,8 @@ export function renderText(report) {
 	lines.push(fmt(header));
 	lines.push(widths.map((width) => '-'.repeat(width)).join('  '));
 	for (const row of rows) lines.push(fmt(row));
+
+	if ('callProbes' in report) lines.push(...renderCalls(report));
 
 	const failed = report.servers.filter((server) => server.status === 'error');
 	if (failed.length) {

@@ -11,6 +11,7 @@ from typing import Any
 
 from . import __version__
 from .analyze import GRADE_ORDER, analyze_servers, meets_grade
+from .calls import CallSpec, CallSpecError, parse_call_spec
 from .config import load_servers
 from .overrides import SeverityConfigError, load_severity_overrides
 from .render import render_text
@@ -62,6 +63,25 @@ def build_parser() -> argparse.ArgumentParser:
         default=None,
         help="Exit with code 1 if the overall grade is below this letter",
     )
+    parser.add_argument(
+        "--probe-calls",
+        action="store_true",
+        help=(
+            "Also call tools that take no required arguments and are annotated "
+            "readOnlyHint=true, and measure their response payload tokens"
+        ),
+    )
+    parser.add_argument(
+        "--call",
+        action="append",
+        default=[],
+        metavar="SPEC",
+        dest="calls",
+        help=(
+            "Call one tool with tools/call and measure its response payload (repeatable): "
+            'server:tool, server:tool={"key":"val"}, tool or tool={"key":"val"}'
+        ),
+    )
     parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
     return parser
 
@@ -71,6 +91,14 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = parser.parse_args(argv)
     if args.timeout_ms <= 0:
         parser.error("--timeout-ms must be a positive integer")
+    call_specs: list[CallSpec] = []
+    for spec in args.calls:
+        try:
+            call_specs.append(parse_call_spec(spec))
+        except CallSpecError as exc:
+            parser.error(str(exc))
+    if (args.probe_calls or call_specs) and args.no_probe:
+        parser.error("--probe-calls and --call cannot be combined with --no-probe")
     cwd = Path(args.cwd).expanduser().resolve() if args.cwd else Path.cwd()
     home = Path(args.home).expanduser().resolve() if args.home else Path.home()
     try:
@@ -91,6 +119,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             warnings=warnings,
             files=files,
             severity_overrides=severity_overrides,
+            probe_calls=args.probe_calls,
+            call_specs=call_specs,
         )
         report["cwd"] = str(cwd)
         if args.json:

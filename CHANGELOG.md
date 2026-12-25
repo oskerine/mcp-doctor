@@ -1,7 +1,11 @@
 # Changelog
 
-## Unreleased
+## 0.2.0 (2026-12-25)
 
+- Add optional response payload measurement: `--probe-calls` calls tools that have no required arguments and are annotated `readOnlyHint: true`, and `--call SPEC` (repeatable; `server:tool`, `server:tool={"key":"val"}`, `tool` or `tool={...}`) calls a specific tool with `tools/call`.
+- Report `responseBytes`, `responseTokens`, `latencyMs`, `isError` and `error` for each call, with per-server and overall response totals next to the `tools/list` schema tokens, in both the text and JSON reports (`callProbes`).
+- Record tool errors (`isError: true`), JSON-RPC errors, timeouts and unknown servers or tools per call without aborting the audit; invalid `--call` arguments exit with code 2.
+- Reports without the new flags are unchanged. Python and Node implementations behave the same.
 - Add per-rule security severity overrides via `.mcp-doctor.json`, with validation and matching Python/Node CLI behavior.
 
 ## 0.1.1 (2026-12-24)

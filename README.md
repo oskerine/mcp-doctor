@@ -126,6 +126,39 @@ Create a `.mcp-doctor.json` file in the project directory selected by `--cwd` (t
 
 Allowed severity values are `high`, `medium`, `low` and `off`. An `off` rule is excluded from findings and grade calculations. Severity changes are applied before the overall grade is calculated. Unknown rule IDs and invalid severity values are reported as usage errors. Without this file, the built-in severities and report behavior are unchanged.
 
+## Response payload probes
+
+By default mcp-doctor only calls `initialize` and `tools/list`. Two opt-in flags also call tools with `tools/call` on the same session and measure the response payload, so you can see the cost of a tool's answer next to the cost of its schema:
+
+~~~bash
+mcp-doctor --probe-calls
+mcp-doctor --call mock:list_items
+mcp-doctor --call 'mock:list_items={"limit":2}' --call get_status
+mcp-doctor --probe-calls --call 'search_docs={"query":"tokens"}' --json
+~~~
+
+- `--probe-calls` automatically calls only tools that are safe to call without input: the tool declares no required arguments (`inputSchema.required` is missing or empty) **and** is annotated `"annotations": {"readOnlyHint": true}`. Tools with required arguments, tools annotated `readOnlyHint: false`, and tools without annotations are never called automatically.
+- `--call SPEC` (repeatable) calls one specific tool, including tools that `--probe-calls` skips. `SPEC` is `server:tool` or `tool` (a bare tool name matches every server that exposes it), optionally followed by `=` and a JSON object of arguments, for example `server:tool={"key":"val"}`. Without arguments the tool is called with `{}`. Invalid JSON or non-object arguments are usage errors (exit code 2).
+
+Each call gets the `--timeout-ms` budget. A tool result with `isError: true`, a JSON-RPC error, a timeout, or an unknown server or tool is recorded as an error on that call; the audit continues and the exit code is unchanged.
+
+For every call the report records the tool, the arguments, `responseBytes` (UTF-8 bytes of the compact JSON `result`), `responseTokens` (the same ~4 characters per token estimate used for `tools/list` schemas), `latencyMs`, `isError` and an optional `error`. Per-server and overall totals are added when any call probe ran. The text report adds a section like:
+
+~~~text
+Response payload probes (3 call(s) · ~56 response tokens · 232 bytes · tools/list schemas ~302 tokens):
+SERVER  TOOL        ~SCHEMA  ~RESPONSE  BYTES  LATENCY  STATUS
+------  ----------  -------  ---------  -----  -------  ------
+mock    list_items       42         21     82     1 ms      ok
+mock    get_status       45         16     77     0 ms      ok
+mock    fail_tool        38         19     73     0 ms   error
+  ! mock / fail_tool: tool returned isError: backend unavailable
+  mock: tools/list ~302 tokens, responses ~56 tokens (3 call(s))
+~~~
+
+With `--json`, the report gains a top-level `callProbes` array, `callProbes`, `responseTokens` and `responseBytes` on each server, and `callProbes`, `responseTokens`, `responseBytes` and `callErrors` in `summary`. Without these flags the report is unchanged.
+
+Calling a tool runs it on your server. `--probe-calls` relies on the server's own `readOnlyHint` annotation, so only use it with servers you trust, and pass `--call` only for tools whose effects you accept.
+
 ## JSON output
 
 `--json` prints a stable report with `schemaVersion`, `warnings`, `configs`, `servers` (public config, status, error, `latencyMs`, `initializeMs`, `toolsMs`, `toolCount`, `tokens`, per-tool summaries and findings), top-level `findings`, `summary` and `gradeReasons`.
@@ -143,7 +176,7 @@ The Python package is `src/mcp_doctor`; the Node implementation is `src/node` wi
 
 ## Known limitations
 
-- Token counts are approximate (characters / 4), not a provider tokenizer, and do not include system prompts or tool-result payloads.
+- Token counts are approximate (characters / 4), not a provider tokenizer, and do not include system prompts. Tool-result payloads are measured only when `--probe-calls` or `--call` is used.
 - Only tools are inspected; MCP resources and prompts are not part of the context estimate in v1.
 - HTTP transport supports JSON and Streamable HTTP/SSE response bodies with a session header; legacy SSE-only servers that stream a separate endpoint are not probed yet.
 - Security checks are keyword/regex heuristics and can produce false positives or miss paraphrased attacks.

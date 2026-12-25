@@ -12,13 +12,15 @@ import time
 import urllib.error
 import urllib.request
 from collections import deque
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
 
+from .calls import PlannedCall, call_request, should_invoke
 from .config import ServerConfig
 
 PROTOCOL_VERSION = "2024-11-05"
-CLIENT_INFO = {"name": "mcp-doctor", "version": "0.1.1"}
+CLIENT_INFO = {"name": "mcp-doctor", "version": "0.2.0"}
 
 
 class ProbeError(Exception):
@@ -33,6 +35,10 @@ class ProbeResult:
     initialize_ms: float | None = None
     tools_ms: float | None = None
     latency_ms: float | None = None
+    call_outcomes: list[dict[str, Any] | None] = field(default_factory=list)
+
+
+CallPlanner = Callable[[list[dict[str, Any]]], list[PlannedCall]]
 
 
 def _ms(start: float) -> float:
@@ -60,7 +66,9 @@ def _jsonrpc_error(error: Any) -> str:
     return f"JSON-RPC error: {error}"
 
 
-def _probe_stdio(cfg: ServerConfig, timeout_ms: int) -> ProbeResult:
+def _probe_stdio(
+    cfg: ServerConfig, timeout_ms: int, planner: CallPlanner | None = None
+) -> ProbeResult:
     timeout_s = max(0.1, timeout_ms / 1000.0)
     start = time.perf_counter()
     command = cfg.command or ""
@@ -114,9 +122,12 @@ def _probe_stdio(cfg: ServerConfig, timeout_ms: int) -> ProbeResult:
         except (OSError, ValueError) as exc:
             raise ProbeError(f"could not write to server stdin: {exc}") from exc
 
-    def wait_for(request_id: int) -> dict[str, Any]:
+    def wait_for(
+        request_id: int, until: float | None = None, allow_rpc_error: bool = False
+    ) -> tuple[Any, str | None]:
+        limit = deadline if until is None else until
         while True:
-            remaining = deadline - time.monotonic()
+            remaining = limit - time.monotonic()
             if remaining <= 0:
                 raise ProbeError(f"timed out after {timeout_ms} ms")
             try:
@@ -133,9 +144,13 @@ def _probe_stdio(cfg: ServerConfig, timeout_ms: int) -> ProbeResult:
             if not isinstance(message, dict) or message.get("id") != request_id:
                 continue
             if "error" in message:
+                if allow_rpc_error:
+                    return None, _jsonrpc_error(message["error"])
                 raise ProbeError(_jsonrpc_error(message["error"]))
             result = message.get("result")
-            return result if isinstance(result, dict) else {}
+            if allow_rpc_error:
+                return result, None
+            return (result if isinstance(result, dict) else {}), None
 
     try:
         init_start = time.perf_counter()
@@ -149,7 +164,7 @@ def _probe_stdio(cfg: ServerConfig, timeout_ms: int) -> ProbeResult:
         while page < 20:
             params = {"cursor": cursor} if cursor else {}
             send({"jsonrpc": "2.0", "id": 2 + page, "method": "tools/list", "params": params})
-            result = wait_for(2 + page)
+            result, _ = wait_for(2 + page)
             page_tools = result.get("tools")
             if not isinstance(page_tools, list):
                 raise ProbeError("tools/list returned no tools array")
@@ -159,12 +174,16 @@ def _probe_stdio(cfg: ServerConfig, timeout_ms: int) -> ProbeResult:
             if not cursor:
                 break
         total_ms = _ms(start)
+        outcomes: list[dict[str, Any] | None] = []
+        if planner is not None:
+            outcomes = _run_stdio_calls(planner(tools), send, wait_for, timeout_s)
         return ProbeResult(
             "ok",
             tools=tools,
             initialize_ms=init_ms,
             tools_ms=round(max(0.0, total_ms - init_ms), 1),
             latency_ms=total_ms,
+            call_outcomes=outcomes,
         )
     except ProbeError as exc:
         return ProbeResult("error", str(exc), latency_ms=_ms(start))
@@ -188,6 +207,39 @@ def _probe_stdio(cfg: ServerConfig, timeout_ms: int) -> ProbeResult:
                     stream.close()
             except OSError:
                 pass
+
+
+def _call_outcome(
+    planned: PlannedCall, invoke: Callable[[], tuple[Any, str | None]]
+) -> dict[str, Any] | None:
+    if not should_invoke(planned):
+        return None
+    started = time.perf_counter()
+    try:
+        result, error = invoke()
+    except ProbeError as exc:
+        return {"result": None, "error": str(exc), "latencyMs": _ms(started)}
+    return {"result": result, "error": error, "latencyMs": _ms(started)}
+
+
+def _run_stdio_calls(
+    plan: list[PlannedCall],
+    send: Callable[[dict[str, Any]], None],
+    wait_for: Callable[..., tuple[Any, str | None]],
+    timeout_s: float,
+) -> list[dict[str, Any] | None]:
+    outcomes: list[dict[str, Any] | None] = []
+    for index, planned in enumerate(plan):
+        request_id = 1000 + index
+
+        def invoke(
+            planned: PlannedCall = planned, request_id: int = request_id
+        ) -> tuple[Any, str | None]:
+            send(call_request(request_id, planned))
+            return wait_for(request_id, time.monotonic() + timeout_s, True)
+
+        outcomes.append(_call_outcome(planned, invoke))
+    return outcomes
 
 
 def _json_or_sse(text: str, request_id: int) -> dict[str, Any] | None:
@@ -222,7 +274,9 @@ def _json_or_sse(text: str, request_id: int) -> dict[str, Any] | None:
     return None
 
 
-def _probe_http(cfg: ServerConfig, timeout_ms: int) -> ProbeResult:
+def _probe_http(
+    cfg: ServerConfig, timeout_ms: int, planner: CallPlanner | None = None
+) -> ProbeResult:
     timeout_s = max(0.1, timeout_ms / 1000.0)
     start = time.perf_counter()
     if not cfg.url:
@@ -235,9 +289,16 @@ def _probe_http(cfg: ServerConfig, timeout_ms: int) -> ProbeResult:
         "Accept": "application/json, text/event-stream",
     }
 
-    def post(payload: dict[str, Any], expected_id: int | None) -> dict[str, Any]:
+    def post(
+        payload: dict[str, Any],
+        expected_id: int | None,
+        call_timeout_s: float | None = None,
+        allow_rpc_error: bool = False,
+    ) -> Any:
         nonlocal session_id
-        remaining = timeout_s - (time.perf_counter() - start)
+        remaining = (
+            timeout_s - (time.perf_counter() - start) if call_timeout_s is None else call_timeout_s
+        )
         if remaining <= 0:
             raise ProbeError(f"timed out after {timeout_ms} ms")
         headers = dict(base_headers)
@@ -267,8 +328,12 @@ def _probe_http(cfg: ServerConfig, timeout_ms: int) -> ProbeResult:
         if message is None:
             raise ProbeError("invalid or missing JSON-RPC response")
         if "error" in message:
+            if allow_rpc_error:
+                return None, _jsonrpc_error(message["error"])
             raise ProbeError(_jsonrpc_error(message["error"]))
         result = message.get("result")
+        if allow_rpc_error:
+            return result, None
         return result if isinstance(result, dict) else {}
 
     try:
@@ -300,21 +365,44 @@ def _probe_http(cfg: ServerConfig, timeout_ms: int) -> ProbeResult:
             if not cursor:
                 break
         total_ms = _ms(start)
+        outcomes: list[dict[str, Any] | None] = []
+        if planner is not None:
+            for index, planned in enumerate(planner(tools)):
+                request_id = 1000 + index
+
+                def invoke(
+                    planned: PlannedCall = planned, request_id: int = request_id
+                ) -> tuple[Any, str | None]:
+                    response = post(
+                        call_request(request_id, planned),
+                        request_id,
+                        call_timeout_s=timeout_s,
+                        allow_rpc_error=True,
+                    )
+                    return response if isinstance(response, tuple) else (response, None)
+
+                outcomes.append(_call_outcome(planned, invoke))
         return ProbeResult(
             "ok",
             tools=tools,
             initialize_ms=init_ms,
             tools_ms=round(max(0.0, total_ms - init_ms), 1),
             latency_ms=total_ms,
+            call_outcomes=outcomes,
         )
     except ProbeError as exc:
         return ProbeResult("error", str(exc), latency_ms=_ms(start))
 
 
-def probe_server(cfg: ServerConfig, timeout_ms: int = 3000) -> ProbeResult:
-    """Run MCP initialize + tools/list against one configured server."""
+def probe_server(
+    cfg: ServerConfig, timeout_ms: int = 3000, planner: CallPlanner | None = None
+) -> ProbeResult:
+    """Run MCP initialize + tools/list against one configured server.
+
+    When `planner` is given, the planned tools/call requests run on the same session.
+    """
     if cfg.transport == "stdio":
-        return _probe_stdio(cfg, timeout_ms)
+        return _probe_stdio(cfg, timeout_ms, planner)
     if cfg.transport == "http":
-        return _probe_http(cfg, timeout_ms)
+        return _probe_http(cfg, timeout_ms, planner)
     return ProbeResult("error", f"unsupported transport: {cfg.transport}")

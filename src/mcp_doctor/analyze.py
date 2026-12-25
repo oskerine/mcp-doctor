@@ -4,9 +4,16 @@ from __future__ import annotations
 
 from typing import Any
 
+from .calls import (
+    CallSpec,
+    PlannedCall,
+    error_entry,
+    measure_call,
+    plan_server_calls,
+)
 from .config import ServerConfig
 from .overrides import apply_severity_overrides
-from .probe import ProbeResult, probe_server
+from .probe import CallPlanner, ProbeResult, probe_server
 from .security import scan_tool_shadowing, scan_tools
 from .tokens import tool_tokens
 
@@ -66,8 +73,13 @@ def grade_report(
     return score, grade_from_score(score), reasons
 
 
-def _server_result(cfg: ServerConfig, probe: bool, timeout_ms: int) -> dict[str, Any]:
-    result = probe_server(cfg, timeout_ms) if probe else ProbeResult("not-probed")
+def _server_result(
+    cfg: ServerConfig,
+    probe: bool,
+    timeout_ms: int,
+    planner: CallPlanner | None = None,
+) -> tuple[dict[str, Any], ProbeResult]:
+    result = probe_server(cfg, timeout_ms, planner) if probe else ProbeResult("not-probed")
     ok = result.status == "ok"
     tokens = sum(tool_tokens(tool) for tool in result.tools) if ok else None
     findings = scan_tools(cfg.name, result.tools) if ok else []
@@ -92,7 +104,7 @@ def _server_result(cfg: ServerConfig, probe: bool, timeout_ms: int) -> dict[str,
         if ok
         else [],
         "findings": [finding.to_dict() for finding in findings],
-    }
+    }, result
 
 
 def analyze_servers(
@@ -103,9 +115,88 @@ def analyze_servers(
     warnings: list[str] | None = None,
     files: list[str] | None = None,
     severity_overrides: dict[str, str] | None = None,
+    probe_calls: bool = False,
+    call_specs: list[CallSpec] | None = None,
 ) -> dict[str, Any]:
     """Probe, measure and score all configured servers, returning a JSON-safe report."""
-    servers = [_server_result(cfg, probe, timeout_ms) for cfg in configs]
+    specs = list(call_specs or [])
+    measure_responses = probe and (probe_calls or bool(specs))
+    names = {cfg.name for cfg in configs}
+    plans: dict[int, list[PlannedCall]] = {}
+
+    def planner_for(index: int, cfg: ServerConfig) -> CallPlanner:
+        def planner(tools: list[dict[str, Any]]) -> list[PlannedCall]:
+            explicit: list[PlannedCall] = []
+            tool_names = {str(tool.get("name") or "") for tool in tools}
+            for spec_index, spec in enumerate(specs):
+                if spec.server is not None and spec.server == cfg.name:
+                    explicit.append(
+                        PlannedCall(
+                            spec.tool,
+                            spec.arguments,
+                            "call",
+                            missing=spec.tool not in tool_names,
+                            spec_indexes=[spec_index],
+                        )
+                    )
+                elif spec.label in tool_names and (spec.server is None or spec.server not in names):
+                    explicit.append(
+                        PlannedCall(spec.label, spec.arguments, "call", spec_indexes=[spec_index])
+                    )
+            plan = plan_server_calls(tools, probe_calls, explicit)
+            plans[index] = plan
+            return plan
+
+        return planner
+
+    pairs = [
+        _server_result(
+            cfg, probe, timeout_ms, planner_for(index, cfg) if measure_responses else None
+        )
+        for index, cfg in enumerate(configs)
+    ]
+    servers = [pair[0] for pair in pairs]
+    probes = [pair[1] for pair in pairs]
+    all_calls: list[dict[str, Any]] = []
+    if measure_responses:
+        matched: set[int] = set()
+        for index, (cfg, server, probe_result) in enumerate(
+            zip(configs, servers, probes, strict=True)
+        ):
+            entries: list[dict[str, Any]] = []
+            if probe_result.status == "ok":
+                plan = plans.get(index, [])
+                for planned, outcome in zip(plan, probe_result.call_outcomes, strict=True):
+                    entries.append(measure_call(cfg.name, planned, outcome))
+                    matched.update(planned.spec_indexes)
+            else:
+                for spec_index, spec in enumerate(specs):
+                    if spec.server is not None and spec.server == cfg.name:
+                        entries.append(
+                            measure_call(
+                                cfg.name,
+                                PlannedCall(spec.tool, spec.arguments, "call-unavailable"),
+                                None,
+                            )
+                        )
+                        matched.add(spec_index)
+            server["callProbes"] = entries
+            server["responseTokens"] = sum(int(entry["responseTokens"]) for entry in entries)
+            server["responseBytes"] = sum(int(entry["responseBytes"]) for entry in entries)
+            all_calls.extend(entries)
+        for spec_index, spec in enumerate(specs):
+            if spec_index in matched:
+                continue
+            if spec.server is not None and spec.server not in names:
+                unmatched = error_entry(
+                    spec.server, spec.tool, spec.arguments, f"server not found: {spec.server}"
+                )
+            else:
+                unmatched = error_entry(
+                    None, spec.label, spec.arguments, f"tool not found: {spec.label}"
+                )
+            all_calls.append(unmatched)
+
     findings: list[dict[str, Any]] = [
         finding for server in servers for finding in server["findings"]
     ]
@@ -147,7 +238,7 @@ def analyze_servers(
         score, grade, reasons = grade_report(servers, total_tokens, findings)
     else:
         score, grade, reasons = 0, "N/A", ["probes were skipped; no grade computed"]
-    summary = {
+    summary: dict[str, Any] = {
         "servers": len(servers),
         "probed": sum(1 for s in servers if s["status"] in ("ok", "error")),
         "failed": sum(1 for s in servers if s["status"] == "error"),
@@ -159,7 +250,7 @@ def analyze_servers(
         "score": score,
         "grade": grade,
     }
-    return {
+    report: dict[str, Any] = {
         "schemaVersion": 1,
         "warnings": list(warnings or []),
         "configs": list(files or []),
@@ -168,6 +259,13 @@ def analyze_servers(
         "summary": summary,
         "gradeReasons": reasons,
     }
+    if measure_responses:
+        report["callProbes"] = all_calls
+        summary["callProbes"] = len(all_calls)
+        summary["responseTokens"] = sum(int(entry["responseTokens"]) for entry in all_calls)
+        summary["responseBytes"] = sum(int(entry["responseBytes"]) for entry in all_calls)
+        summary["callErrors"] = sum(1 for entry in all_calls if entry["isError"])
+    return report
 
 
 def grade_rank(grade: str) -> int:

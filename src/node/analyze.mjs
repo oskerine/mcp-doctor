@@ -4,6 +4,7 @@ import { probeServer } from './probe.mjs';
 import { scanTools, scanToolShadowing } from './security.mjs';
 import { toolTokens } from './tokens.mjs';
 import { applySeverityOverrides } from './overrides.mjs';
+import { errorEntry, measureCall, planServerCalls } from './calls.mjs';
 
 export const GRADE_ORDER = ['A', 'B', 'C', 'D', 'F'];
 const THRESHOLDS = [
@@ -54,14 +55,14 @@ export function gradeReport(servers, totalTokens, findings) {
 	return { score, grade: gradeFromScore(score), reasons };
 }
 
-async function serverResult(cfg, probe, timeoutMs) {
+async function serverResult(cfg, probe, timeoutMs, planner = null) {
 	const result = probe
-		? await probeServer(cfg, timeoutMs)
+		? await probeServer(cfg, timeoutMs, planner)
 		: { status: 'not-probed', error: null, tools: [], initializeMs: null, toolsMs: null, latencyMs: null };
 	const ok = result.status === 'ok';
 	const tokens = ok ? result.tools.reduce((sum, tool) => sum + toolTokens(tool), 0) : null;
 	const findings = ok ? scanTools(cfg.name, result.tools) : [];
-	return {
+	const server = {
 		...publicServer(cfg),
 		status: result.status,
 		error: result.error ?? null,
@@ -79,14 +80,105 @@ async function serverResult(cfg, probe, timeoutMs) {
 			: [],
 		findings,
 	};
+	return [server, result];
 }
 
 export async function analyzeServers(
 	configs,
-	{ probe = true, timeoutMs = 3000, warnings = [], files = [], severityOverrides = {} } = {},
+	{
+		probe = true,
+		timeoutMs = 3000,
+		warnings = [],
+		files = [],
+		severityOverrides = {},
+		probeCalls = false,
+		callSpecs = [],
+	} = {},
 ) {
+	const specs = [...callSpecs];
+	const measureResponses = probe && (probeCalls || specs.length > 0);
+	const names = new Set(configs.map((cfg) => cfg.name));
+	const plans = new Map();
+	const plannerFor = (index, cfg) => (tools) => {
+		const explicit = [];
+		const toolNames = new Set(tools.map((tool) => String(tool.name || '')));
+		specs.forEach((spec, specIndex) => {
+			if (spec.server !== null && spec.server === cfg.name) {
+				explicit.push({
+					tool: spec.tool,
+					arguments: spec.arguments,
+					source: 'call',
+					missing: !toolNames.has(spec.tool),
+					specIndexes: [specIndex],
+				});
+			} else if (toolNames.has(spec.label) && (spec.server === null || !names.has(spec.server))) {
+				explicit.push({
+					tool: spec.label,
+					arguments: spec.arguments,
+					source: 'call',
+					missing: false,
+					specIndexes: [specIndex],
+				});
+			}
+		});
+		const plan = planServerCalls(tools, probeCalls, explicit);
+		plans.set(index, plan);
+		return plan;
+	};
 	const servers = [];
-	for (const cfg of configs) servers.push(await serverResult(cfg, probe, timeoutMs));
+	const probes = [];
+	for (const [index, cfg] of configs.entries()) {
+		const [server, result] = await serverResult(
+			cfg,
+			probe,
+			timeoutMs,
+			measureResponses ? plannerFor(index, cfg) : null,
+		);
+		servers.push(server);
+		probes.push(result);
+	}
+	const allCalls = [];
+	if (measureResponses) {
+		const matched = new Set();
+		configs.forEach((cfg, index) => {
+			const server = servers[index];
+			const probeResult = probes[index];
+			const entries = [];
+			if (probeResult.status === 'ok') {
+				const plan = plans.get(index) || [];
+				const outcomes = probeResult.callOutcomes || [];
+				plan.forEach((planned, i) => {
+					entries.push(measureCall(cfg.name, planned, i < outcomes.length ? outcomes[i] : null));
+					for (const specIndex of planned.specIndexes) matched.add(specIndex);
+				});
+			} else {
+				specs.forEach((spec, specIndex) => {
+					if (spec.server !== null && spec.server === cfg.name) {
+						entries.push(
+							measureCall(
+								cfg.name,
+								{ tool: spec.tool, arguments: spec.arguments, source: 'call-unavailable', missing: false },
+								null,
+							),
+						);
+						matched.add(specIndex);
+					}
+				});
+			}
+			server.callProbes = entries;
+			server.responseTokens = entries.reduce((sum, entry) => sum + entry.responseTokens, 0);
+			server.responseBytes = entries.reduce((sum, entry) => sum + entry.responseBytes, 0);
+			allCalls.push(...entries);
+		});
+		specs.forEach((spec, specIndex) => {
+			if (matched.has(specIndex)) return;
+			if (spec.server !== null && !names.has(spec.server)) {
+				allCalls.push(errorEntry(spec.server, spec.tool, spec.arguments, `server not found: ${spec.server}`));
+			} else {
+				allCalls.push(errorEntry(null, spec.label, spec.arguments, `tool not found: ${spec.label}`));
+			}
+		});
+	}
 	const findings = servers.flatMap((server) => server.findings);
 	if (probe) {
 		const toolLists = configs
@@ -117,7 +209,7 @@ export async function analyzeServers(
 		grade = graded.grade;
 		reasons = graded.reasons;
 	}
-	return {
+	const report = {
 		schemaVersion: 1,
 		warnings: [...warnings],
 		configs: [...files],
@@ -137,6 +229,14 @@ export async function analyzeServers(
 		},
 		gradeReasons: reasons,
 	};
+	if (measureResponses) {
+		report.callProbes = allCalls;
+		report.summary.callProbes = allCalls.length;
+		report.summary.responseTokens = allCalls.reduce((sum, entry) => sum + entry.responseTokens, 0);
+		report.summary.responseBytes = allCalls.reduce((sum, entry) => sum + entry.responseBytes, 0);
+		report.summary.callErrors = allCalls.filter((entry) => entry.isError).length;
+	}
+	return report;
 }
 
 export function meetsGrade(actual, minimum) {

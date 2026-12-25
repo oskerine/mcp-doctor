@@ -9,6 +9,72 @@ def _cell(value: str, width: int) -> str:
     return value[:width].ljust(width)
 
 
+def _num(value: Any) -> str:
+    return f"{value:,}" if isinstance(value, int) else "-"
+
+
+def _render_calls(report: dict[str, Any]) -> list[str]:
+    summary = report["summary"]
+    calls = report.get("callProbes", [])
+    lines = [
+        "",
+        f"Response payload probes ({len(calls)} call(s) · "
+        f"~{_num(summary.get('responseTokens', 0))} response tokens · "
+        f"{_num(summary.get('responseBytes', 0))} bytes · "
+        f"tools/list schemas ~{_num(summary.get('tokens', 0))} tokens):",
+    ]
+    if not calls:
+        lines.append("  no safe zero-argument read-only tools were called")
+        return lines
+    header = ("SERVER", "TOOL", "~SCHEMA", "~RESPONSE", "BYTES", "LATENCY", "STATUS")
+    schema_by_server = {
+        str(server["name"]): {
+            str(tool["name"]): tool.get("tokens") for tool in server.get("tools", [])
+        }
+        for server in report["servers"]
+    }
+    rows: list[tuple[str, ...]] = []
+    for call in calls:
+        server = "-" if call.get("server") is None else str(call["server"])
+        schema = schema_by_server.get(server, {}).get(str(call["tool"]))
+        latency = call.get("latencyMs")
+        rows.append(
+            (
+                server,
+                str(call["tool"]),
+                _num(schema),
+                _num(call.get("responseTokens")),
+                _num(call.get("responseBytes")),
+                f"{latency:.0f} ms" if isinstance(latency, (int, float)) else "-",
+                "error" if call.get("isError") else "ok",
+            )
+        )
+    widths = [max(len(header[i]), *(len(row[i]) for row in rows)) for i in range(len(header))]
+    widths[0] = min(widths[0], 32)
+    widths[1] = min(widths[1], 32)
+
+    def fmt(row: tuple[str, ...]) -> str:
+        return "  ".join(
+            _cell(cell, widths[i]) if i < 2 else cell.rjust(widths[i]) for i, cell in enumerate(row)
+        ).rstrip()
+
+    lines.append(fmt(header))
+    lines.append("  ".join("-" * width for width in widths))
+    lines.extend(fmt(row) for row in rows)
+    for call in calls:
+        if call.get("isError") and call.get("error"):
+            server = "" if call.get("server") is None else f"{call['server']} / "
+            lines.append(f"  ! {server}{call['tool']}: {call['error']}")
+    for server in report["servers"]:
+        if server.get("callProbes"):
+            lines.append(
+                f"  {server['name']}: tools/list ~{_num(server.get('tokens'))} tokens, "
+                f"responses ~{_num(server.get('responseTokens'))} tokens "
+                f"({len(server['callProbes'])} call(s))"
+            )
+    return lines
+
+
 def render_text(report: dict[str, Any]) -> str:
     summary = report["summary"]
     lines: list[str] = []
@@ -63,6 +129,9 @@ def render_text(report: dict[str, Any]) -> str:
     lines.append(fmt(header))
     lines.append("  ".join("-" * width for width in widths))
     lines.extend(fmt(row) for row in rows)
+
+    if "callProbes" in report:
+        lines.extend(_render_calls(report))
 
     failed = [s for s in report["servers"] if s["status"] == "error"]
     if failed:
