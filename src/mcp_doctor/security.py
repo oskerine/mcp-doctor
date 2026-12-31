@@ -63,7 +63,9 @@ RULE_SEVERITIES: dict[str, str] = {
 RULE_SEVERITIES["MCP-SEC-005"] = "low"
 RULE_SEVERITIES["MCP-SEC-006"] = "medium"
 
-_HIDDEN_CHARS = re.compile(r"[\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u206f\ufeff]")
+_HIDDEN_CHARS = re.compile(
+    r"[\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u206f\ufeff\U000e0000-\U000e007f]"
+)
 
 
 def _tool_text(tool: dict[str, Any]) -> str:

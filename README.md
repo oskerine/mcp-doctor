@@ -97,7 +97,7 @@ The tool checks:
   | `MCP-SEC-003` | high | Reading or sending secrets/credentials such as `.ssh`, `id_rsa`, `.env`, passwords |
   | `MCP-SEC-004` | medium | Destructive or pipe-to-shell commands in tool text |
   | `MCP-SEC-005` | low | Same tool name exposed by multiple servers, comparing Unicode letters and numbers while ignoring case, spaces and punctuation |
-  | `MCP-SEC-006` | medium | Hidden Unicode characters in tool metadata |
+  | `MCP-SEC-006` | medium | Hidden Unicode characters in tool metadata, including tags (U+E0000–U+E007F). Tags in emoji flag sequences are also reported for review. |
 
   These are heuristics, not a guarantee: review any finding before trusting a server. `MCP-SEC-005` is informational because clients already namespace tools by server.
 - **Latency and reachability**: measures the full `initialize` → `tools/list` round trip per server. The default total timeout is 3 s per server (`--timeout-ms`). Pagination (`nextCursor`) and `Mcp-Session-Id` are followed; stdio and Streamable HTTP are supported.
