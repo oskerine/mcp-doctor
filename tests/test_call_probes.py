@@ -36,6 +36,7 @@ def run_cli(
 ) -> tuple[int, str, str]:
     config = write_config(tmp_path, command or sys.executable, script or MOCK)
     env = dict(os.environ)
+    env["PYTHONIOENCODING"] = "utf-8"
     if log is not None:
         env["MCP_CALL_LOG"] = str(log)
     proc = subprocess.run(
@@ -52,7 +53,7 @@ def run_cli(
             *extra,
         ],
         capture_output=True,
-        text=True,
+        encoding="utf-8",
         env=env,
         check=False,
         timeout=60,
@@ -288,7 +289,7 @@ def test_python_and_node_cli_outputs_match(tmp_path: Path, extra: list[str]) -> 
             "--json",
         ],
         capture_output=True,
-        text=True,
+        encoding="utf-8",
         check=False,
         timeout=60,
     )
@@ -309,7 +310,7 @@ def test_python_and_node_cli_outputs_match(tmp_path: Path, extra: list[str]) -> 
             *extra,
         ],
         capture_output=True,
-        text=True,
+        encoding="utf-8",
         check=False,
         timeout=60,
     ).stdout

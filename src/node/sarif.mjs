@@ -37,6 +37,7 @@ function relativeTo(target, base) {
 	if (!base) return null;
 	const relative = path.relative(base, target);
 	if (relative === '') return '.';
+	if (path.isAbsolute(relative)) return null;
 	return relative.split(path.sep).join('/');
 }
 
@@ -45,7 +46,7 @@ export function normalizeArtifactUri(source, cwd) {
 	let cleaned = String(source).trim().replace(/\\/g, '/');
 	if (cleaned.startsWith('./')) cleaned = cleaned.slice(2);
 	if (!cleaned) return '';
-	if (!path.isAbsolute(cleaned) || /^[A-Za-z]:/.test(cleaned)) return cleaned;
+	if (!path.isAbsolute(cleaned)) return cleaned;
 	const candidates = [relativeTo(cleaned, cwd), relativeTo(cleaned, process.cwd())].filter(
 		(relative) => relative !== null,
 	);

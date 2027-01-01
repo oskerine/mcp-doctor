@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- On Windows, Python and Node SARIF reports now use project-relative paths for configuration files inside the project, including paths with a drive letter.
+
 ## 0.3.1 (2026-12-31)
 
 - Security fix: mcp-doctor no longer prints credentials from malformed server URLs.
