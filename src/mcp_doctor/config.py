@@ -56,6 +56,8 @@ def _public_url(url: str) -> str:
     try:
         parts = urlsplit(url)
         host = parts.hostname or ""
+        if ":" in host:
+            host = f"[{host}]"
         if parts.port:
             host = f"{host}:{parts.port}"
         return urlunsplit((parts.scheme, host, parts.path, "", ""))
@@ -377,6 +379,8 @@ def _read_toml(
     warnings: list[str] = []
     try:
         data = tomllib.loads(path.read_text(encoding="utf-8"))
+    except UnicodeDecodeError:
+        return [], [f"{path}: not valid UTF-8"]
     except (OSError, tomllib.TOMLDecodeError) as exc:
         return [], [f"{path}: {exc}"]
     block = data.get("mcp_servers") or data.get("mcpServers") or {}

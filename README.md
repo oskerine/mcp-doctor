@@ -54,6 +54,8 @@ The check is local: local configs are read and configured MCP servers are probed
 
 `--config` accepts a JSON, JSONC or TOML file, or a directory containing one of these config files. JSONC comments and trailing commas are accepted. `${VAR}` placeholders (including `${CLAUDE_PROJECT_DIR}`) and a leading `~` are expanded in commands, args, cwd and env values. Servers marked `"disabled": true` are skipped. Duplicate server definitions across sources are counted once and their sources are merged. Credentials in `env`, `headers` and URL query strings are never printed in the report.
 
+HTTP endpoints in reports keep IPv6 brackets (for example, `http://[::1]:8080/mcp`) and omit user information, query strings and fragments.
+
 By default, `~/.claude.json` contributes only the current working directory's project servers. Use `--all-projects` to audit every project stored in that file.
 
 ## What you get
@@ -94,7 +96,7 @@ The tool checks:
   | `MCP-SEC-002` | high | Reveal/hide-instruction phrases: system prompt, jailbreak, “do not tell the user” |
   | `MCP-SEC-003` | high | Reading or sending secrets/credentials such as `.ssh`, `id_rsa`, `.env`, passwords |
   | `MCP-SEC-004` | medium | Destructive or pipe-to-shell commands in tool text |
-  | `MCP-SEC-005` | low | Same tool name (case/punctuation-insensitive) exposed by multiple servers |
+  | `MCP-SEC-005` | low | Same tool name exposed by multiple servers, comparing Unicode letters and numbers while ignoring case, spaces and punctuation |
   | `MCP-SEC-006` | medium | Hidden Unicode characters in tool metadata |
 
   These are heuristics, not a guarantee: review any finding before trusting a server. `MCP-SEC-005` is informational because clients already namespace tools by server.

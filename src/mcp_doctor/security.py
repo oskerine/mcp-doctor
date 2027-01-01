@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+import unicodedata
 from dataclasses import asdict, dataclass
 from typing import Any
 
@@ -122,7 +123,7 @@ def scan_tools(server: str, tools: list[dict[str, Any]]) -> list[Finding]:
 
 
 def _normalized_tool_name(name: str) -> str:
-    return re.sub(r"[^a-z0-9]", "", name.lower())
+    return "".join(char for char in unicodedata.normalize("NFC", name.lower()) if char.isalnum())
 
 
 def scan_tool_shadowing(

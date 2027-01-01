@@ -122,6 +122,25 @@ test('tool shadowing is case and punctuation insensitive', () => {
 	assert.match(findings[0].server, /two/);
 });
 
+test('tool shadowing preserves Unicode letters and numbers', () => {
+	for (const [left, right, collides] of [
+		['чтение', 'чтение', true],
+		['Чтение-Файла', 'чтение файла', true],
+		['検索٢', '検索_٢', true],
+		['Café', 'cafe\u0301', true],
+		['чтение', 'запись', false],
+		['検索١', '検索٢', false],
+		['read_猫', 'read_犬', false],
+		['---', '___', false],
+	]) {
+		const findings = scanToolShadowing([
+			['one', [{ name: left }]],
+			['two', [{ name: right }]],
+		]);
+		assert.deepEqual(findings.map((f) => f.rule_id), collides ? ['MCP-SEC-005'] : [], left);
+	}
+});
+
 test('probes a stdio MCP server', async () => {
 	const result = await probeServer(
 		{
@@ -424,4 +443,58 @@ test('CLI applies disabled rules before report grading', () => {
 	assert.equal(report.summary.low, 0);
 	assert.equal(report.summary.score, 100);
 	assert.equal(report.summary.grade, 'A');
+});
+
+
+for (const content of [Buffer.from([0xff]), Buffer.from([0xe2, 0x82]), Buffer.from([0x23, 0xed, 0xa0, 0x80])]) {
+	for (const explicit of [false, true]) {
+		test(`invalid UTF-8 TOML warns and keeps other servers (${content.toString('hex')}, explicit=${explicit})`, (t) => {
+			const root = tempDir();
+			t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+			const config = path.join(root, '.codex', 'config.toml');
+			const other = path.join(root, '.mcp.json');
+			fs.mkdirSync(path.dirname(config));
+			fs.writeFileSync(config, content);
+			fs.writeFileSync(other, '{"mcpServers":{"local":{"url":"http://127.0.0.1:8080/mcp"}}}');
+			const { servers, warnings, files } = loadServers({
+				cwd: root,
+				home: root,
+				explicit: explicit ? [config, other] : undefined,
+			});
+			assert.deepEqual(servers.map((server) => server.name), ['local']);
+			assert.deepEqual(warnings, [`${config}: not valid UTF-8`]);
+			assert.deepEqual([...files].sort(), [config, other].sort());
+		});
+	}
+}
+
+for (const format of ['text', 'json']) {
+	test(`CLI continues after invalid UTF-8 TOML (${format})`, (t) => {
+		const root = tempDir();
+		t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+		const config = path.join(root, '.codex', 'config.toml');
+		fs.mkdirSync(path.dirname(config));
+		fs.writeFileSync(config, Buffer.from([0xff]));
+		fs.writeFileSync(path.join(root, '.mcp.json'), '{"mcpServers":{"local":{"url":"http://127.0.0.1:8080/mcp"}}}');
+		const result = spawnSync(process.execPath, [bin, '--no-probe', '--cwd', root, '--home', root, '--format', format], { encoding: 'utf8' });
+		assert.equal(result.status, 0, result.stderr);
+		if (format === 'json') {
+			const report = JSON.parse(result.stdout);
+			assert.deepEqual(report.servers.map((server) => server.name), ['local']);
+			assert.deepEqual(report.warnings, [`${config}: not valid UTF-8`]);
+		} else {
+			assert.ok(result.stdout.includes('local'));
+			assert.ok(result.stdout.includes(`${config}: not valid UTF-8`));
+		}
+	});
+}
+
+test('valid Unicode TOML is not an encoding warning', (t) => {
+	const root = tempDir();
+	t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+	const config = path.join(root, 'config.toml');
+	fs.writeFileSync(config, '[mcp_servers.local]\ncommand = "python"\nargs = ["caf\u00e9", "\ufffd"]\n');
+	const { servers, warnings } = loadServers({ explicit: [config], cwd: root, home: root });
+	assert.deepEqual(warnings, []);
+	assert.deepEqual(servers[0].args, ['caf\u00e9', '\ufffd']);
 });

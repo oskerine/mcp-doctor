@@ -25,6 +25,23 @@ from mcp_doctor.tokens import estimate_tokens
 MOCK = Path(__file__).with_name("mock_mcp_server.py")
 
 
+@pytest.mark.parametrize(
+    ("url", "endpoint"),
+    [
+        ("http://[::1]:8080/mcp?token=abc", "http://[::1]:8080/mcp"),
+        (
+            "https://user:pass@[2001:db8::1]/mcp?key=test#section",
+            "https://[2001:db8::1]/mcp",
+        ),
+        ("http://127.0.0.1:8080/mcp", "http://127.0.0.1:8080/mcp"),
+        ("https://user:pass@example.test/mcp?key=test#section", "https://example.test/mcp"),
+    ],
+)
+def test_public_endpoint(url: str, endpoint: str) -> None:
+    server = ServerConfig(name="remote", source="test", scope="project", transport="http", url=url)
+    assert server.public()["endpoint"] == endpoint
+
+
 def mock_config() -> ServerConfig:
     return ServerConfig(
         name="mock",
@@ -128,6 +145,26 @@ def test_tool_shadowing_is_case_and_punctuation_insensitive() -> None:
     assert findings[0].rule_id == "MCP-SEC-005"
     assert findings[0].severity == "low"
     assert "one, two" in findings[0].server
+
+
+@pytest.mark.parametrize(
+    ("left", "right", "collides"),
+    [
+        ("чтение", "чтение", True),
+        ("Чтение-Файла", "чтение файла", True),
+        ("検索٢", "検索_٢", True),
+        ("Café", "cafe\u0301", True),
+        ("чтение", "запись", False),
+        ("検索١", "検索٢", False),
+        ("read_猫", "read_犬", False),
+        ("---", "___", False),
+    ],
+)
+def test_tool_shadowing_preserves_unicode_letters_and_numbers(
+    left: str, right: str, collides: bool
+) -> None:
+    findings = scan_tool_shadowing([("one", [{"name": left}]), ("two", [{"name": right}])])
+    assert [f.rule_id for f in findings] == (["MCP-SEC-005"] if collides else [])
 
 
 def test_probe_stdio_mcp_server() -> None:
@@ -408,3 +445,66 @@ def test_cli_applies_disabled_rules_before_report_grading(tmp_path: Path, capsys
     assert report["summary"]["low"] == 0
     assert report["summary"]["score"] == 100
     assert report["summary"]["grade"] == "A"
+
+
+@pytest.mark.parametrize("content", [b"\xff", b"\xe2\x82", b"# invalid: \xed\xa0\x80"])
+@pytest.mark.parametrize("explicit", [False, True])
+def test_invalid_utf8_toml_warns_and_keeps_other_servers(
+    tmp_path: Path, content: bytes, explicit: bool
+) -> None:
+    config = tmp_path / ".codex" / "config.toml"
+    config.parent.mkdir()
+    config.write_bytes(content)
+    other = tmp_path / ".mcp.json"
+    other.write_text('{"mcpServers": {"local": {"url": "http://127.0.0.1:8080/mcp"}}}')
+    servers, warnings, files = load_servers(
+        explicit=[str(config), str(other)] if explicit else None,
+        cwd=tmp_path,
+        home=tmp_path,
+    )
+    assert [server.name for server in servers] == ["local"]
+    assert warnings == [f"{config}: not valid UTF-8"]
+    assert set(files) == {str(config), str(other)}
+
+
+@pytest.mark.parametrize("fmt", ["text", "json"])
+def test_cli_invalid_utf8_toml_continues(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], fmt: str
+) -> None:
+    config = tmp_path / ".codex" / "config.toml"
+    config.parent.mkdir()
+    config.write_bytes(b"\xff")
+    (tmp_path / ".mcp.json").write_text(
+        '{"mcpServers": {"local": {"url": "http://127.0.0.1:8080/mcp"}}}'
+    )
+    code = main(["--no-probe", "--cwd", str(tmp_path), "--home", str(tmp_path), "--format", fmt])
+    assert code == 0
+    output = capsys.readouterr().out
+    if fmt == "json":
+        report = json.loads(output)
+        assert [server["name"] for server in report["servers"]] == ["local"]
+        assert report["warnings"] == [f"{config}: not valid UTF-8"]
+    else:
+        assert "local" in output
+        assert f"{config}: not valid UTF-8" in output
+
+
+def test_valid_unicode_toml_is_not_an_encoding_warning(tmp_path: Path) -> None:
+    config = tmp_path / "config.toml"
+    config.write_text(
+        '[mcp_servers.local]\ncommand = "python"\nargs = ["caf\u00e9", "\ufffd"]\n',
+        encoding="utf-8",
+    )
+    servers, warnings, _files = load_servers(explicit=[str(config)], cwd=tmp_path, home=tmp_path)
+    assert warnings == []
+    assert servers[0].args == ("caf\u00e9", "\ufffd")
+
+
+def test_toml_syntax_error_keeps_existing_warning(tmp_path: Path) -> None:
+    config = tmp_path / "config.toml"
+    config.write_text("[mcp_servers.local", encoding="utf-8")
+    servers, warnings, _files = load_servers(explicit=[str(config)], cwd=tmp_path, home=tmp_path)
+    assert servers == []
+    assert len(warnings) == 1
+    assert warnings[0].startswith(f"{config}:")
+    assert "not valid UTF-8" not in warnings[0]

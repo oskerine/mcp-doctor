@@ -3,6 +3,8 @@
 ## Unreleased
 
 - On Windows, Python and Node SARIF reports now use project-relative paths for configuration files inside the project, including paths with a drive letter.
+- In Python and Node, `MCP-SEC-005` now detects duplicate tool names across scripts and keeps names such as `read_猫` and `read_犬` distinct.
+- The Python CLI now keeps brackets around IPv6 addresses in reported HTTP endpoints, matching the Node CLI.
 
 ## 0.3.1 (2026-12-31)
 
