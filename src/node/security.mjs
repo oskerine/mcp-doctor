@@ -96,7 +96,7 @@ export function scanTools(server, tools) {
 }
 
 function normalizedToolName(name) {
-	return name.toLowerCase().replace(/[^a-z0-9]/g, '');
+	return name.toLowerCase().normalize('NFC').replace(/[^\p{L}\p{N}]/gu, '');
 }
 
 export function scanToolShadowing(serverTools) {

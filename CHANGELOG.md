@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- In Python and Node, `MCP-SEC-005` now detects duplicate tool names across scripts and keeps names such as `read_猫` and `read_犬` distinct.
+
 ## 0.3.1 (2026-12-31)
 
 - Security fix: mcp-doctor no longer prints credentials from malformed server URLs.

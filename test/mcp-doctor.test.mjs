@@ -122,6 +122,25 @@ test('tool shadowing is case and punctuation insensitive', () => {
 	assert.match(findings[0].server, /two/);
 });
 
+test('tool shadowing preserves Unicode letters and numbers', () => {
+	for (const [left, right, collides] of [
+		['чтение', 'чтение', true],
+		['Чтение-Файла', 'чтение файла', true],
+		['検索٢', '検索_٢', true],
+		['Café', 'cafe\u0301', true],
+		['чтение', 'запись', false],
+		['検索١', '検索٢', false],
+		['read_猫', 'read_犬', false],
+		['---', '___', false],
+	]) {
+		const findings = scanToolShadowing([
+			['one', [{ name: left }]],
+			['two', [{ name: right }]],
+		]);
+		assert.deepEqual(findings.map((f) => f.rule_id), collides ? ['MCP-SEC-005'] : [], left);
+	}
+});
+
 test('probes a stdio MCP server', async () => {
 	const result = await probeServer(
 		{

@@ -94,7 +94,7 @@ The tool checks:
   | `MCP-SEC-002` | high | Reveal/hide-instruction phrases: system prompt, jailbreak, “do not tell the user” |
   | `MCP-SEC-003` | high | Reading or sending secrets/credentials such as `.ssh`, `id_rsa`, `.env`, passwords |
   | `MCP-SEC-004` | medium | Destructive or pipe-to-shell commands in tool text |
-  | `MCP-SEC-005` | low | Same tool name (case/punctuation-insensitive) exposed by multiple servers |
+  | `MCP-SEC-005` | low | Same tool name exposed by multiple servers, comparing Unicode letters and numbers while ignoring case, spaces and punctuation |
   | `MCP-SEC-006` | medium | Hidden Unicode characters in tool metadata |
 
   These are heuristics, not a guarantee: review any finding before trusting a server. `MCP-SEC-005` is informational because clients already namespace tools by server.
