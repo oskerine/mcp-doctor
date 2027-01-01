@@ -278,6 +278,21 @@ def test_multiline_toml_arrays_and_tables(tmp_path: Path) -> None:
     assert servers[0].env["MODE"] == "test"
 
 
+def test_invalid_utf8_toml_warns_and_keeps_other_servers(tmp_path: Path) -> None:
+    (tmp_path / ".mcp.json").write_text(
+        json.dumps({"mcpServers": {"local": {"url": "http://127.0.0.1:8080/mcp"}}}),
+        encoding="utf-8",
+    )
+    codex = tmp_path / ".codex"
+    codex.mkdir()
+    (codex / "config.toml").write_bytes(b"\xff")
+
+    servers, warnings, _files = load_servers(cwd=tmp_path, home=tmp_path)
+
+    assert [server.name for server in servers] == ["local"]
+    assert any("config.toml" in warning and "not valid UTF-8" in warning for warning in warnings)
+
+
 def test_expands_variables_and_home_in_server_fields(tmp_path: Path, monkeypatch: object) -> None:
     monkeypatch.setenv("MCP_DOCTOR_TEST_BIN", "custom-mcp")  # type: ignore[attr-defined]
     config = tmp_path / ".mcp.json"

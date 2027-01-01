@@ -86,6 +86,19 @@ test('reports malformed config as a warning', () => {
 	assert.ok(warnings.some((warning) => warning.includes('bad.json')));
 });
 
+test('warns on invalid UTF-8 TOML and keeps valid JSON servers', () => {
+	const root = tempDir();
+	const codex = path.join(root, '.codex');
+	fs.mkdirSync(codex);
+	fs.writeFileSync(path.join(root, '.mcp.json'), JSON.stringify({ mcpServers: { local: { url: 'http://127.0.0.1:8080/mcp' } } }));
+	fs.writeFileSync(path.join(codex, 'config.toml'), Buffer.from([0xff]));
+
+	const { servers, warnings } = loadServers({ cwd: root, home: root });
+
+	assert.deepEqual(servers.map((server) => server.name), ['local']);
+	assert.ok(warnings.some((warning) => warning.includes('config.toml') && warning.includes('not valid UTF-8')));
+});
+
 test('token estimate is deterministic', () => {
 	assert.equal(estimateTokens({ name: 'a' }), 3);
 	assert.equal(estimateTokens({}), 1);

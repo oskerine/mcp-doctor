@@ -477,8 +477,17 @@ function readToml(filePath, scope, { cwd, home }) {
 	const servers = [];
 	const warnings = [];
 	let data;
+	let text;
 	try {
-		data = parseToml(fs.readFileSync(filePath, 'utf8'));
+		text = new TextDecoder('utf-8', { fatal: true }).decode(fs.readFileSync(filePath));
+	} catch (error) {
+		if (error instanceof TypeError) {
+			return { servers, warnings: [`${filePath}: config is not valid UTF-8`] };
+		}
+		return { servers, warnings: [`${filePath}: ${error.message}`] };
+	}
+	try {
+		data = parseToml(text);
 	} catch (error) {
 		return { servers, warnings: [`${filePath}: ${error.message}`] };
 	}

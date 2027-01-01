@@ -376,8 +376,14 @@ def _read_toml(
     servers: list[ServerConfig] = []
     warnings: list[str] = []
     try:
-        data = tomllib.loads(path.read_text(encoding="utf-8"))
-    except (OSError, tomllib.TOMLDecodeError) as exc:
+        text = path.read_text(encoding="utf-8")
+    except UnicodeDecodeError:
+        return [], [f"{path}: config is not valid UTF-8"]
+    except OSError as exc:
+        return [], [f"{path}: {exc}"]
+    try:
+        data = tomllib.loads(text)
+    except tomllib.TOMLDecodeError as exc:
         return [], [f"{path}: {exc}"]
     block = data.get("mcp_servers") or data.get("mcpServers") or {}
     if not isinstance(block, dict):
