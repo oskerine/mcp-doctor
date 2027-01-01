@@ -147,6 +147,26 @@ def test_tool_shadowing_is_case_and_punctuation_insensitive() -> None:
     assert "one, two" in findings[0].server
 
 
+@pytest.mark.parametrize(
+    ("left", "right", "collides"),
+    [
+        ("чтение", "чтение", True),
+        ("Чтение-Файла", "чтение файла", True),
+        ("検索٢", "検索_٢", True),
+        ("Café", "cafe\u0301", True),
+        ("чтение", "запись", False),
+        ("検索١", "検索٢", False),
+        ("read_猫", "read_犬", False),
+        ("---", "___", False),
+    ],
+)
+def test_tool_shadowing_preserves_unicode_letters_and_numbers(
+    left: str, right: str, collides: bool
+) -> None:
+    findings = scan_tool_shadowing([("one", [{"name": left}]), ("two", [{"name": right}])])
+    assert [f.rule_id for f in findings] == (["MCP-SEC-005"] if collides else [])
+
+
 def test_probe_stdio_mcp_server() -> None:
     result = probe_server(mock_config(), timeout_ms=3000)
     assert result.status == "ok"
