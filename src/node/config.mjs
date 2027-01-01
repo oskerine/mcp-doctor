@@ -4,7 +4,7 @@ import path from 'node:path';
 import { TextDecoder } from 'node:util';
 import { isStandardHttpUrl, redactUrl } from './redact.mjs';
 
-/** Read JSON / JSONC / common TOML configs used by Claude Code, Cursor, Codex and Claude Desktop. */
+/** Read JSON / JSONC / common TOML configs used by Claude Code, Cursor, Codex, Claude Desktop and Zed. */
 
 const VAR_RE = /\$\{([A-Za-z_][A-Za-z0-9_]*)\}/g;
 
@@ -435,12 +435,12 @@ function readJson(filePath, scope, { cwd, home, allProjects }) {
 	}
 	const isObject = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
 	let block = {};
-	for (const key of ['mcpServers', 'servers']) {
+	for (const key of ['mcpServers', 'servers', 'context_servers']) {
 		if (Object.hasOwn(data, key) && !isObject(data[key])) {
 			warnings.push(filePath + ": invalid configuration: '" + key + "' must be an object");
 		}
 	}
-	for (const key of ['mcpServers', 'servers']) {
+	for (const key of ['mcpServers', 'servers', 'context_servers']) {
 		const candidate = data[key];
 		if (Object.hasOwn(data, key) && isObject(candidate) && Object.keys(candidate).length) {
 			block = candidate;
@@ -519,6 +519,13 @@ export function claudeDesktopConfigPath(home) {
 	return path.join(home, '.config', 'Claude', 'claude_desktop_config.json');
 }
 
+export function zedSettingsPath(home) {
+	if (process.platform === 'darwin' || process.platform === 'linux') {
+		return path.join(home, '.config', 'zed', 'settings.json');
+	}
+	return path.join(home, 'AppData', 'Roaming', 'Zed', 'settings.json');
+}
+
 function autoCandidates(cwd, home) {
 	return [
 		[path.join(cwd, '.mcp.json'), 'project'],
@@ -530,6 +537,7 @@ function autoCandidates(cwd, home) {
 		[path.join(home, '.cursor', 'mcp.json'), 'user'],
 		[path.join(home, '.codex', 'config.toml'), 'user'],
 		[claudeDesktopConfigPath(home), 'user'],
+		[zedSettingsPath(home), 'user'],
 	];
 }
 

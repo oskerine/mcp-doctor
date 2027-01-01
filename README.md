@@ -51,6 +51,7 @@ The check is local: local configs are read and configured MCP servers are probed
 | Cursor | project `.cursor/mcp.json`, user `~/.cursor/mcp.json` |
 | Codex | project `.codex/config.toml`, user `~/.codex/config.toml` (`[mcp_servers.<name>]`) |
 | VS Code MCP | project `.vscode/mcp.json` (`servers` or `mcpServers`) |
+| Zed | user `~/.config/zed/settings.json` (`context_servers`, JSONC comments and trailing commas accepted) |
 
 `--config` accepts a JSON, JSONC or TOML file, or a directory containing one of these config files. JSONC comments and trailing commas are accepted. `${VAR}` placeholders (including `${CLAUDE_PROJECT_DIR}`) and a leading `~` are expanded in commands, args, cwd and env values. Servers marked `"disabled": true` are skipped. Duplicate server definitions across sources are counted once and their sources are merged. Credentials in `env`, `headers` and URL query strings are never printed in the report.
 
