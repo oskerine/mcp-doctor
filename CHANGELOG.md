@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- The Python CLI now keeps brackets around IPv6 addresses in reported HTTP endpoints, matching the Node CLI.
+
 ## 0.3.1 (2026-12-31)
 
 - Security fix: mcp-doctor no longer prints credentials from malformed server URLs.

@@ -25,6 +25,23 @@ from mcp_doctor.tokens import estimate_tokens
 MOCK = Path(__file__).with_name("mock_mcp_server.py")
 
 
+@pytest.mark.parametrize(
+    ("url", "endpoint"),
+    [
+        ("http://[::1]:8080/mcp?token=abc", "http://[::1]:8080/mcp"),
+        (
+            "https://user:pass@[2001:db8::1]/mcp?key=test#section",
+            "https://[2001:db8::1]/mcp",
+        ),
+        ("http://127.0.0.1:8080/mcp", "http://127.0.0.1:8080/mcp"),
+        ("https://user:pass@example.test/mcp?key=test#section", "https://example.test/mcp"),
+    ],
+)
+def test_public_endpoint(url: str, endpoint: str) -> None:
+    server = ServerConfig(name="remote", source="test", scope="project", transport="http", url=url)
+    assert server.public()["endpoint"] == endpoint
+
+
 def mock_config() -> ServerConfig:
     return ServerConfig(
         name="mock",
