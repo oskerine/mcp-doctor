@@ -34,18 +34,19 @@ function runNode(cwd, args, config = sample) {
 
 function runPython(cwd, args, config = sample) {
 	return spawnSync(
-		'python3',
+		python,
 		['-m', 'mcp_doctor', '--config', config === sample ? 'examples/sample-config.json' : config, '--cwd', cwd, '--home', cwd, ...args],
 		{
 			cwd: root,
 			encoding: 'utf8',
 			timeout: 60000,
-			env: { ...process.env, PYTHONPATH: path.join(root, 'src') },
+			env: { ...process.env, PYTHONIOENCODING: 'utf-8', PYTHONPATH: path.join(root, 'src') },
 		},
 	);
 }
 
-const pythonAvailable = spawnSync('python3', ['--version'], { encoding: 'utf8' }).status === 0;
+const python = process.platform === 'win32' ? 'python' : 'python3';
+const pythonAvailable = spawnSync(python, ['--version'], { encoding: 'utf8' }).status === 0;
 
 function assertSarifStructure(log) {
 	assert.equal(log.$schema, 'https://json.schemastore.org/sarif-2.1.0.json');
@@ -263,6 +264,22 @@ test('artifact URIs are normalized', () => {
 	const outside = normalizeArtifactUri(outsidePath, '/repo');
 	assert.equal(outside, path.relative(process.cwd(), outsidePath).split(path.sep).join('/'));
 	assert.equal(path.isAbsolute(outside), false);
+
+	const root = path.parse(process.cwd()).root;
+	const repoRoot = path.join(root, 'repo');
+	const repoConfig = path.join(repoRoot, 'configs', 'mcp.json');
+	assert.equal(normalizeArtifactUri(repoConfig, repoRoot), 'configs/mcp.json');
+
+	const otherDrive = root.toUpperCase().startsWith('C:') ? 'D:' : 'C:';
+	const otherConfig = `${otherDrive}\\other\\.mcp.json`;
+	assert.equal(normalizeArtifactUri(otherConfig, repoRoot), `${otherDrive}/other/.mcp.json`);
+	const inCwd = path.join(process.cwd(), 'configs', 'mcp.json');
+	assert.equal(normalizeArtifactUri(inCwd, `${otherDrive}\\other`), 'configs/mcp.json');
+	const otherRepo = `${otherDrive}\\repo`;
+	const otherUri = normalizeArtifactUri(`${otherRepo}\\configs\\mcp.json`, otherRepo);
+	const expectedOther =
+		process.platform === 'win32' ? 'configs/mcp.json' : `${otherDrive}/repo/configs/mcp.json`;
+	assert.equal(otherUri, expectedOther);
 });
 
 test('SARIF output does not leak config secrets', () => {
@@ -291,7 +308,7 @@ test('SARIF output does not leak config secrets', () => {
 	assert.equal(JSON.parse(result.stdout).runs[0].results.length, 2);
 });
 
-test('Python and Node SARIF output match', { skip: pythonAvailable ? false : 'python3 not installed' }, () => {
+test('Python and Node SARIF output match', { skip: pythonAvailable ? false : 'Python not installed' }, () => {
 	const scenarios = [
 		null,
 		{ 'MCP-SEC-001': 'low', 'MCP-SEC-003': 'medium' },
@@ -308,6 +325,6 @@ test('Python and Node SARIF output match', { skip: pythonAvailable ? false : 'py
 		assert.equal(nodeResult.status, 0, nodeResult.stderr);
 		assert.equal(pyResult.status, 0, pyResult.stderr);
 		assert.deepEqual(JSON.parse(nodeResult.stdout), JSON.parse(pyResult.stdout));
-		assert.equal(nodeResult.stdout, pyResult.stdout);
+		assert.equal(nodeResult.stdout, pyResult.stdout.replace(/\r\n/g, '\n'));
 	}
 });

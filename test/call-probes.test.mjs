@@ -25,7 +25,16 @@ function run(ctx, args, executable = process.execPath, prefix = [bin]) {
 	return spawnSync(
 		executable,
 		[...prefix, '--config', ctx.config, '--cwd', ctx.root, '--home', ctx.root, ...args],
-		{ encoding: 'utf8', env: { ...process.env, MCP_CALL_LOG: ctx.log, PYTHONPATH: path.join(here, '..', 'src') }, timeout: 60000 },
+		{
+			encoding: 'utf8',
+			env: {
+				...process.env,
+				MCP_CALL_LOG: ctx.log,
+				PYTHONIOENCODING: 'utf-8',
+				PYTHONPATH: path.join(here, '..', 'src'),
+			},
+			timeout: 60000,
+		},
 	);
 }
 
@@ -197,7 +206,8 @@ function normalizeText(text) {
 		});
 }
 
-const python = spawnSync('python3', ['--version'], { encoding: 'utf8' }).status === 0 ? 'python3' : null;
+const python = process.platform === 'win32' ? 'python' : 'python3';
+const pythonAvailable = spawnSync(python, ['--version'], { encoding: 'utf8' }).status === 0;
 
 for (const extra of [
 	[],
@@ -205,9 +215,9 @@ for (const extra of [
 	['--call', 'mock:list_items', '--call', 'mock:list_items={"limit":2}'],
 	['--probe-calls', '--call', 'rpc_fail', '--call', 'missing', '--call', 'nope:x'],
 ]) {
-	test(`Python and Node CLI outputs match for ${extra.join(' ') || 'default'}`, { skip: python ? false : 'python3 not installed' }, () => {
+	test(`Python and Node CLI outputs match for ${extra.join(' ') || 'default'}`, { skip: pythonAvailable ? false : 'Python not installed' }, () => {
 		const nodeCtx = setup();
-		const pyCtx = setup('python3', pythonMock);
+		const pyCtx = setup(python, pythonMock);
 		for (const format of [['--json'], []]) {
 			const nodeResult = run(nodeCtx, [...extra, ...format]);
 			const pyResult = run(pyCtx, [...extra, ...format], python, ['-m', 'mcp_doctor']);

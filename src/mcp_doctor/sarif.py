@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import os
-from pathlib import Path, PureWindowsPath
+from pathlib import Path
 from typing import Any
 
 from . import __version__
@@ -48,7 +48,8 @@ def _rule_descriptors() -> list[dict[str, Any]]:
 
 
 def _is_absolute(value: str) -> bool:
-    return Path(value).is_absolute() or PureWindowsPath(value).is_absolute()
+    # On Windows, Path("/repo").is_absolute() is false without a drive letter.
+    return value.startswith("/") or Path(value).is_absolute()
 
 
 def _relative_to(target: str, base: str | None) -> str | None:
@@ -74,7 +75,7 @@ def normalize_artifact_uri(source: str, cwd: str | None) -> str:
         cleaned = cleaned[2:]
     if not cleaned:
         return ""
-    if not _is_absolute(cleaned) or PureWindowsPath(cleaned).drive:
+    if not _is_absolute(cleaned):
         return cleaned
     candidates = [
         relative

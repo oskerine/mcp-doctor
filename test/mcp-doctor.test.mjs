@@ -463,7 +463,7 @@ for (const content of [Buffer.from([0xff]), Buffer.from([0xe2, 0x82]), Buffer.fr
 			});
 			assert.deepEqual(servers.map((server) => server.name), ['local']);
 			assert.deepEqual(warnings, [`${config}: not valid UTF-8`]);
-			assert.deepEqual([...files].sort(), [config, other].sort());
+			assert.deepEqual([...files].sort(), [config, other].map((file) => fs.realpathSync(file)).sort());
 		});
 	}
 }

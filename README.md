@@ -202,6 +202,8 @@ The Python package works the same way: `uvx --from oskerine-mcp-doctor mcp-docto
 
 ## Development
 
+CI runs the Python and Node tests on Ubuntu, macOS and Windows. On Ubuntu, CI also installs the wheel and source distribution in separate virtual environments and runs the CLI outside the checkout.
+
 ~~~bash
 npm test                          # Node built-in test runner, no dependencies
 python -m pytest -q               # Python tests (pip install pytest ruff mypy)

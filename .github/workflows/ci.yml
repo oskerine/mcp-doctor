@@ -14,11 +14,17 @@ concurrency:
 
 jobs:
   python:
-    runs-on: ubuntu-24.04
+    runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
+        os: [ubuntu-24.04]
         python-version: ["3.11", "3.12", "3.13"]
+        include:
+          - os: macos-latest
+            python-version: "3.13"
+          - os: windows-latest
+            python-version: "3.13"
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
@@ -27,7 +33,7 @@ jobs:
       - name: Install
         run: |
           python -m pip install --upgrade pip
-          pip install -e . pytest ruff mypy
+          python -m pip install -e . pytest ruff mypy
       - name: Lint
         run: ruff check .
       - name: Format
@@ -38,17 +44,51 @@ jobs:
         run: python -m pytest -q
 
   node:
-    runs-on: ubuntu-24.04
+    runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
+        os: [ubuntu-24.04]
         node-version: [18, 20, 22, 24]
+        include:
+          - os: macos-latest
+            node-version: 24
+          - os: windows-latest
+            node-version: 24
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
         with:
           node-version: ${{ matrix.node-version }}
+      - name: Set up Python for CLI parity tests
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
       - name: Tests
         run: npm test
       - name: Package check
         run: npm pack --dry-run
+
+  distributions:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+      - name: Build wheel and sdist
+        run: |
+          python -m pip install build
+          python -m build
+      - name: Test each distribution outside the checkout
+        shell: bash
+        run: |
+          cd "$RUNNER_TEMP"
+          for artifact in "$GITHUB_WORKSPACE"/dist/*.whl "$GITHUB_WORKSPACE"/dist/*.tar.gz; do
+            test -f "$artifact"
+            venv="$(mktemp -d)"
+            python -m venv "$venv"
+            "$venv/bin/python" -m pip install "$artifact"
+            "$venv/bin/mcp-doctor" --version
+            "$venv/bin/mcp-doctor" --config "$GITHUB_WORKSPACE/examples/sample-config.json" --no-probe
+          done

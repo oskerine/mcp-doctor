@@ -259,6 +259,23 @@ def test_normalize_artifact_uri() -> None:
     assert outside == expected
     assert not Path(outside).is_absolute()
 
+    repo_root = Path(Path.cwd().anchor) / "repo"
+    repo_config = repo_root / "configs" / "mcp.json"
+    assert normalize_artifact_uri(str(repo_config), str(repo_root)) == "configs/mcp.json"
+
+    other_drive = "D:" if Path.cwd().drive.upper() == "C:" else "C:"
+    other_config = f"{other_drive}\\other\\.mcp.json"
+    other_expected = f"{other_drive}/other/.mcp.json"
+    assert normalize_artifact_uri(other_config, str(repo_root)) == other_expected
+    in_cwd = Path.cwd() / "configs" / "mcp.json"
+    assert normalize_artifact_uri(str(in_cwd), f"{other_drive}\\other") == "configs/mcp.json"
+    other_repo = f"{other_drive}\\repo"
+    other_uri = normalize_artifact_uri(f"{other_repo}\\configs\\mcp.json", other_repo)
+    expected_other = (
+        "configs/mcp.json" if os.name == "nt" else f"{other_drive}/repo/configs/mcp.json"
+    )
+    assert other_uri == expected_other
+
 
 def test_sarif_does_not_leak_secrets(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     config = tmp_path / "mcp.json"
