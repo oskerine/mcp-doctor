@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { TextDecoder } from 'node:util';
 import { isStandardHttpUrl, redactUrl } from './redact.mjs';
 
 /** Read JSON / JSONC / common TOML configs used by Claude Code, Cursor, Codex and Claude Desktop. */
@@ -478,9 +479,11 @@ function readToml(filePath, scope, { cwd, home }) {
 	const warnings = [];
 	let data;
 	try {
-		data = parseToml(fs.readFileSync(filePath, 'utf8'));
+		const text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(fs.readFileSync(filePath));
+		data = parseToml(text);
 	} catch (error) {
-		return { servers, warnings: [`${filePath}: ${error.message}`] };
+		const message = error.code === 'ERR_ENCODING_INVALID_ENCODED_DATA' ? 'not valid UTF-8' : error.message;
+		return { servers, warnings: [`${filePath}: ${message}`] };
 	}
 	const block = data.mcp_servers || data.mcpServers || {};
 	if (!block || typeof block !== 'object' || Array.isArray(block)) {

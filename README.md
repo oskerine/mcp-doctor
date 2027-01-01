@@ -54,6 +54,8 @@ The check is local: local configs are read and configured MCP servers are probed
 
 `--config` accepts a JSON, JSONC or TOML file, or a directory containing one of these config files. JSONC comments and trailing commas are accepted. `${VAR}` placeholders (including `${CLAUDE_PROJECT_DIR}`) and a leading `~` are expanded in commands, args, cwd and env values. Servers marked `"disabled": true` are skipped. Duplicate server definitions across sources are counted once and their sources are merged. Credentials in `env`, `headers` and URL query strings are never printed in the report.
 
+HTTP endpoints in reports keep IPv6 brackets (for example, `http://[::1]:8080/mcp`) and omit user information, query strings and fragments.
+
 By default, `~/.claude.json` contributes only the current working directory's project servers. Use `--all-projects` to audit every project stored in that file.
 
 ## What you get
