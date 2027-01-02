@@ -1,4 +1,4 @@
-"""Discover and normalize MCP configs for Claude Code, Claude Desktop, Codex, Cursor and VS Code."""
+"""Discover and normalize MCP configs for Claude Code, Claude Desktop, Codex, Cursor, VS Code and Zed."""
 
 from __future__ import annotations
 
@@ -328,10 +328,10 @@ def _read_json(
         return [], [f"{path}: expected a JSON object"]
     source = str(path)
     selected: dict[str, Any] = {}
-    for key in ("mcpServers", "servers"):
+    for key in ("mcpServers", "servers", "context_servers"):
         if key in data and not isinstance(data[key], dict):
             warnings.append(f"{path}: invalid configuration: '{key}' must be an object")
-    for key in ("mcpServers", "servers"):
+    for key in ("mcpServers", "servers", "context_servers"):
         candidate = data.get(key)
         if isinstance(candidate, dict) and candidate:
             selected = candidate
@@ -424,6 +424,13 @@ def claude_desktop_config_path(home: Path) -> Path:
     return home / ".config" / "Claude" / "claude_desktop_config.json"
 
 
+def zed_settings_path(home: Path) -> Path:
+    """Standard Zed settings location, where MCP servers live under ``context_servers``."""
+    if sys.platform == "darwin" or sys.platform.startswith("linux"):
+        return home / ".config" / "zed" / "settings.json"
+    return home / "AppData" / "Roaming" / "Zed" / "settings.json"
+
+
 def _auto_candidates(cwd: Path, home: Path) -> list[tuple[Path, str]]:
     candidates: list[tuple[Path, str]] = [
         (cwd / ".mcp.json", "project"),
@@ -435,6 +442,7 @@ def _auto_candidates(cwd: Path, home: Path) -> list[tuple[Path, str]]:
         (home / ".cursor" / "mcp.json", "user"),
         (home / ".codex" / "config.toml", "user"),
         (claude_desktop_config_path(home), "user"),
+        (zed_settings_path(home), "user"),
     ]
     return candidates
 

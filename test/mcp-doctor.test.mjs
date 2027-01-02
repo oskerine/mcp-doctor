@@ -10,6 +10,7 @@ import test from 'node:test';
 import { analyzeServers, gradeReport, meetsGrade } from '../src/node/analyze.mjs';
 import {
 	claudeDesktopConfigPath,
+	zedSettingsPath,
 	loadServers,
 	parseJsonc,
 	publicServer,
@@ -497,4 +498,43 @@ test('valid Unicode TOML is not an encoding warning', (t) => {
 	const { servers, warnings } = loadServers({ explicit: [config], cwd: root, home: root });
 	assert.deepEqual(warnings, []);
 	assert.deepEqual(servers[0].args, ['caf\u00e9', '\ufffd']);
+});
+
+test('discovers Zed context_servers with JSONC comments', () => {
+	const root = tempDir();
+	const cwd = path.join(root, 'project');
+	const home = path.join(root, 'home');
+	fs.mkdirSync(cwd, { recursive: true });
+	const settings = zedSettingsPath(home);
+	fs.mkdirSync(path.dirname(settings), { recursive: true });
+	fs.writeFileSync(settings, `{
+  // Zed settings with comments and trailing commas
+  "theme": "One Dark",
+  "context_servers": {
+    "zed-mcp": {
+      "command": "zed-mcp-server",
+      "args": ["--serve"],
+      "env": { "ZED_KEY": "dummy" },
+    },
+  },
+}
+`);
+	const { servers, warnings, files } = loadServers({ cwd, home });
+	assert.deepEqual(warnings, []);
+	assert.deepEqual(servers.map((server) => server.name), ['zed-mcp']);
+	assert.equal(servers[0].command, 'zed-mcp-server');
+	assert.deepEqual(servers[0].args, ['--serve']);
+	assert.ok(files.includes(fs.realpathSync(settings)));
+});
+
+test('missing Zed settings is not an error', () => {
+	const root = tempDir();
+	const cwd = path.join(root, 'project');
+	const home = path.join(root, 'home');
+	fs.mkdirSync(cwd, { recursive: true });
+	fs.mkdirSync(home, { recursive: true });
+	const { servers, warnings, files } = loadServers({ cwd, home });
+	assert.deepEqual(servers, []);
+	assert.deepEqual(warnings, []);
+	assert.deepEqual(files, []);
 });

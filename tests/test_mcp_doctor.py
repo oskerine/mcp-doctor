@@ -14,6 +14,7 @@ from mcp_doctor.cli import main
 from mcp_doctor.config import (
     ServerConfig,
     claude_desktop_config_path,
+    zed_settings_path,
     load_servers,
     parse_jsonc,
 )
@@ -508,3 +509,41 @@ def test_toml_syntax_error_keeps_existing_warning(tmp_path: Path) -> None:
     assert len(warnings) == 1
     assert warnings[0].startswith(f"{config}:")
     assert "not valid UTF-8" not in warnings[0]
+
+
+def test_discovers_zed_context_servers_with_jsonc_comments(tmp_path: Path) -> None:
+    cwd = tmp_path / "project"
+    home = tmp_path / "home"
+    cwd.mkdir()
+    settings = zed_settings_path(home)
+    settings.parent.mkdir(parents=True)
+    settings.write_text(
+        """{
+  // Zed settings with comments and trailing commas
+  "theme": "One Dark",
+  "context_servers": {
+    "zed-mcp": {
+      "command": "zed-mcp-server",
+      "args": ["--serve"],
+      "env": {"ZED_KEY": "dummy"},
+    },
+  },
+}
+""",
+        encoding="utf-8",
+    )
+    servers, warnings, files = load_servers(cwd=cwd, home=home)
+    assert warnings == []
+    assert [server.name for server in servers] == ["zed-mcp"]
+    assert servers[0].command == "zed-mcp-server"
+    assert servers[0].args == ("--serve",)
+    assert str(settings.resolve()) in files
+
+
+def test_missing_zed_settings_is_not_an_error(tmp_path: Path) -> None:
+    cwd = tmp_path / "project"
+    home = tmp_path / "home"
+    cwd.mkdir()
+    home.mkdir()
+    servers, warnings, files = load_servers(cwd=cwd, home=home)
+    assert servers == [] and warnings == [] and files == []
