@@ -221,6 +221,8 @@ The Python package is `src/mcp_doctor`; the Node implementation is `src/node` wi
 - Security checks are keyword/regex heuristics and can produce false positives or miss paraphrased attacks.
 - Probing executes the commands configured by your MCP clients. Use `--no-probe` when you do not want to launch them.
 
+Notes and benchmarks: [altikhonou.substack.com](https://altikhonou.substack.com/?utm_source=github&utm_medium=readme&utm_campaign=mcp-doctor).
+
 ## License
 
 MIT © 2026 Al Tikhonou. See [LICENSE](LICENSE).
