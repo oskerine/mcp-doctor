@@ -36,7 +36,7 @@ export const RULE_SEVERITIES = Object.freeze({
 	'MCP-SEC-006': 'medium',
 });
 
-const HIDDEN_CHARS = /[\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u206f\ufeff]/;
+const HIDDEN_CHARS = /[\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u206f\ufeff\u{E0000}-\u{E007F}]/u;
 
 function toolText(tool) {
 	const chunks = [];
